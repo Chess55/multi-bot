@@ -1,4 +1,4 @@
-import { proto, WAMessage, WAMessageUpdate, WASocket } from '@whiskeysockets/baileys';
+import { proto, WAMessage, WAMessageUpdate, WASocket, normalizeMessageContent } from '@whiskeysockets/baileys';
 import PluginManager from '../plugins/pluginManager.js';
 import { detectSocialMediaLink, downloadFromSocialMedia } from './autoDownload.js';
 import { getPrefixes, isMaintenance, getMaintenanceMessage, isOwner } from '../config/botConfig.js';
@@ -405,8 +405,17 @@ export class BotHandler {
         return;
       }
 
-      // ── Step 3: Simplify message ─────────────────────────────────────────
+      // ── Step 3: Unwrap ephemeral / view-once / device-sent wrappers ──────
+      const unwrapped = normalizeMessageContent(message.message);
+      if (unwrapped) message.message = unwrapped;
+
+      // ── Step 4: Simplify message ─────────────────────────────────────────
       const simplified = this.simplified(message);
+      log.info(`📝 [${this.sessionId}] type=${simplified.type} text=${JSON.stringify(simplified.body ?? null)} isCmd=${simplified.isCmd} command=${simplified.command ?? 'none'}`);
+      if (simplified.type === 'protocolMessage') {
+        const pm: any = (message.message as any)?.protocolMessage;
+        log.info(`🔎 [${this.sessionId}] protocolMessage type=${pm?.type} keys=${Object.keys(pm || {}).join(',')} remoteJid=${message.key?.remoteJid}`);
+      }
 
       // Get actual group name with caching
       if (simplified.isGroup && simplified.from) {

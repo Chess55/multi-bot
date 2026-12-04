@@ -38,7 +38,7 @@ export class SessionManager {
   private disconnectCallbacks: SessionDisconnectCallback[] = [];
   private saveCredsMap: Map<string, () => Promise<void>> = new Map();
   private logger = pino(
-    { level: 'silent' },
+    { level: process.env.BAILEYS_LOG_LEVEL || 'silent' },
     pinoPretty({
       colorize: true,
       translateTime: 'HH:MM:ss Z',

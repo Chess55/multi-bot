@@ -5,6 +5,7 @@ import {
   BufferJSON,
   AuthenticationCreds,
   AuthenticationState,
+  proto,
 } from '@whiskeysockets/baileys';
 
 // ─── Single-value helpers ────────────────────────────────────────
@@ -119,6 +120,9 @@ export async function usePrismaAuthState(
     keys[row.type][row.key] = JSON.parse(JSON.stringify(row.value), BufferJSON.reviver);
   }
 
+  // Background queue for key writes (see keys.set below)
+  let writeQueue: Promise<void> = Promise.resolve();
+
   // ── saveCreds ─────────────────────────────────────────────────
   const saveCreds = async () => {
     try {
@@ -144,30 +148,54 @@ export async function usePrismaAuthState(
           }
           const result: any = {};
           for (const id of ids) {
-            result[id] = keys[type]?.[id];
+            let value = keys[type]?.[id];
+            // Baileys expects app-state keys as proto objects, not plain JSON
+            if (type === 'app-state-sync-key' && value) {
+              value = proto.Message.AppStateSyncKeyData.fromObject(value);
+            }
+            result[id] = value;
           }
           return result;
         },
         set: async (data: any) => {
+          // 1) Update memory first, so Baileys sees new keys immediately
+          //    (it encrypts/decrypts right after calling set()).
+          const writes: Array<() => Promise<void>> = [];
           for (const type in data) {
             const items = data[type];
             for (const id in items) {
               const value = items[id];
               if (value == null) {
-                await removeAuthValue(sessionId, type, id);
                 if (keys[type]) delete keys[type][id];
+                writes.push(() => removeAuthValue(sessionId, type, id));
               } else {
-                const serialized = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
-                await prisma.waAuthState.upsert({
-                  where: { sessionId_type_key: { sessionId, type, key: id } },
-                  update: { value: serialized },
-                  create: { sessionId, type, key: id, value: serialized },
-                });
                 if (!keys[type]) keys[type] = {};
                 keys[type][id] = value;
+                const serialized = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
+                writes.push(async () => {
+                  await prisma.waAuthState.upsert({
+                    where: { sessionId_type_key: { sessionId, type, key: id } },
+                    update: { value: serialized },
+                    create: { sessionId, type, key: id, value: serialized },
+                  });
+                });
               }
             }
           }
+          // 2) Persist to MongoDB in the background. Baileys must not wait on
+          //    the remote DB, or WhatsApp times out the pre-key upload (408).
+          //    Writes are chained so they are applied in order.
+          writeQueue = writeQueue.then(async () => {
+            const BATCH = 25;
+            for (let i = 0; i < writes.length; i += BATCH) {
+              const results = await Promise.allSettled(writes.slice(i, i + BATCH).map((w) => w()));
+              for (const r of results) {
+                if (r.status === 'rejected') {
+                  log.error(`[usePrismaAuthState] key write failed for "${sessionId}":`, r.reason as object);
+                }
+              }
+            }
+          });
         },
       },
     },
