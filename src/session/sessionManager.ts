@@ -4,6 +4,7 @@ import {
   BaileysEventMap,
   ConnectionState,
   Browsers,
+  fetchLatestBaileysVersion,
 } from '@whiskeysockets/baileys';
 import type { WASocket } from '@whiskeysockets/baileys';
 import pino from 'pino';
@@ -73,7 +74,10 @@ export class SessionManager {
     const { state, saveCreds } = await usePrismaAuthState(sessionId, forceClear);
     this.saveCredsMap.set(sessionId, saveCreds);
 
+    const { version, isLatest } = await fetchLatestBaileysVersion();
+    log.info(`📡 [SessionManager] Using WA Web version ${version.join('.')} (latest: ${isLatest})`);
     const socket = makeWASocket({
+      version,
       auth: state,
       logger: this.logger,
       browser: Browsers.windows('Chrome'),
@@ -229,8 +233,9 @@ export class SessionManager {
         this.connectedSessions.delete(sessionId);
         const shouldReconnect = !isLoggedOut;
 
+        const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
         log.info(
-          `Connection closed for session ${sessionId}. Reconnecting: ${shouldReconnect}`
+          `Connection closed for session ${sessionId} (code: ${statusCode ?? 'unknown'}, reason: ${lastDisconnect?.error?.message ?? 'none'}). Reconnecting: ${shouldReconnect}`
         );
 
         await this.updateWaSessionMeta(sessionId, {
