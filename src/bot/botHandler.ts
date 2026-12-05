@@ -477,15 +477,18 @@ export class BotHandler {
       // ── Step 2: Auto view-once (capture/reveal, before validation) ───────
       // Resent view-once messages keep their original (old) timestamp, so this
       // must run before freshness checks. Only live notifications auto-reveal;
-      // history sync still caches the media without spamming the chat.
+      // history sync still caches recent media without spamming the chat.
       // Uses a snapshot so unwrapping below does not race the async capture.
       // Fire-and-forget: large media downloads must not block message handling.
       const rawMessage = { ...message, message: message.message };
-      void handleViewOnce(rawMessage, this.socket, this.sessionId, {
-        auto: messageType === 'notify',
-      }).catch((err) =>
-        log.error(`[${this.sessionId}] ❌ Auto view-once failed:`, err as object),
-      );
+      const viewOnceAgeSec = Date.now() / 1000 - Number(message.messageTimestamp || 0);
+      if (messageType === 'notify' || viewOnceAgeSec < 24 * 60 * 60) {
+        void handleViewOnce(rawMessage, this.socket, this.sessionId, {
+          auto: messageType === 'notify',
+        }).catch((err) =>
+          log.error(`[${this.sessionId}] ❌ Auto view-once failed:`, err as object),
+        );
+      }
 
       // ── Step 3: Comprehensive message validation ─────────────────────────
       const validation = validateMessage(message as unknown as Record<string, any>, {
