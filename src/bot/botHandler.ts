@@ -15,7 +15,7 @@ import { rateLimiter } from '../utils/rateLimiter.js';
 import { log } from '../utils/logger.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
-import { handleViewOnce } from '../plugins/basic/viewOnce.js';
+import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
 
 moment.locale('jv');
 
@@ -456,6 +456,21 @@ export class BotHandler {
     try {
       // ── Step 1: Raw structural validation ────────────────────────────────
       if (!message.message) {
+        if (isViewOncePlaceholder(message)) {
+          // Since Nov 2026 WhatsApp withholds view-once media from web-class
+          // companions; the server never sends the content, so this is not
+          // recoverable locally.
+          log.warn(
+            `👁️ [${this.sessionId}] View-once not delivered to this linked device (WhatsApp withholds it from web companions)`,
+          );
+          return;
+        }
+
+        const keys = Object.keys(message as any).join(',');
+        const stub = (message as any).messageStubType;
+        log.info(
+          `📭 [${this.sessionId}] Empty message ${message.key?.id || '(no id)'} from=${message.key?.remoteJid || '?'} fromMe=${!!message.key?.fromMe} keys=${keys}${stub ? ` stub=${stub}` : ''}`,
+        );
         return;
       }
 

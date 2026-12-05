@@ -148,6 +148,13 @@ pnpm dev:new -- --session=staging --only
 - `!sticker` - Convert image/video to sticker (reply to media)
 - `!vv` / `!viewonce` - Save a view-once photo/video (reply to it)
 - `!autovv [on|off]` - Automatically save and re-send incoming view-once media
+
+> **View-once limitation:** since WhatsApp's November 2026 update, view-once
+> media is not sent to linked (web-class) devices at all — only an empty
+> placeholder arrives, and quoted view-once messages carry no media keys. This
+> affects every Baileys/whatsapp-web.js bot. The Android companion path is the
+> only known workaround: set `WA_BROWSER=android` and re-pair the session
+> (experimental, and some Business accounts are rejected).
 - `!gdlsticker <url/query> [pack|author] [-full|-cropped|-default] [-i nomor]` - Create sticker from gallery-dl supported URL or a plain keyword like `kucing`
 
 AI mode can also create stickers from gallery/image URLs or keywords through the `gallery_dl_sticker` tool when the user asks naturally, for example: `jadiin stiker kucing` or `jadiin stiker dari <url>`.

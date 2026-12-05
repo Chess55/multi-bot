@@ -91,7 +91,13 @@ export class SessionManager {
       version,
       auth: state,
       logger: this.logger,
-      browser: Browsers.windows('Chrome'),
+      // View-once media is only fanned out to Android companions, so a session
+      // paired as `android` can receive it. Set WA_BROWSER=android and re-pair
+      // to try it (experimental; may be rejected for Business accounts).
+      browser:
+        process.env.WA_BROWSER === 'android'
+          ? Browsers.android('13')
+          : Browsers.windows('Chrome'),
       generateHighQualityLinkPreview: true,
       cachedGroupMetadata: async (jid) => this.groupCache.get(jid),
       getMessage: async (key) => {

@@ -232,6 +232,32 @@ function getViewOnceByChat(sessionId: string, chatId: string): StoredViewOnce | 
   return stored;
 }
 
+/**
+ * Look for a view-once file saved on a previous run. Filenames are
+ * `<session>_<messageId>.<ext>` so a restart can still recover by stanza id.
+ */
+function findSavedMedia(
+  sessionId: string,
+  messageId: string | undefined,
+): { mediaType: MediaType; filepath: string } | null {
+  if (!messageId) return null;
+
+  const prefixes = [safeName(sessionId), 'cache'];
+  const extensions: Array<{ ext: string; mediaType: MediaType }> = [
+    { ext: 'jpg', mediaType: 'image' },
+    { ext: 'mp4', mediaType: 'video' },
+  ];
+
+  for (const prefix of prefixes) {
+    for (const { ext, mediaType } of extensions) {
+      const filepath = path.join(VIEW_ONCE_DIR, `${prefix}_${safeName(messageId)}.${ext}`);
+      if (fs.existsSync(filepath)) return { mediaType, filepath };
+    }
+  }
+
+  return null;
+}
+
 function downloadBuffer(socket: WASocket, message: WAMessage): Promise<Buffer> {
   const extra: any = {};
   // Ask WhatsApp to re-upload expired media instead of failing outright.
@@ -365,6 +391,19 @@ async function sendMedia(
   }
 }
 
+/**
+ * WhatsApp now delivers view-once media to linked (web-class) devices as an
+ * empty placeholder: `key.isViewOnce === true` with no `message` payload.
+ * The media is withheld server-side, so there is nothing to download here.
+ */
+export function isViewOncePlaceholder(msg: WAMessage): boolean {
+  if (msg.message) return false;
+  if ((msg.key as any)?.isViewOnce === true) return true;
+
+  const params = (msg as any)?.messageStubParameters;
+  return Array.isArray(params) && params.includes('view_once_unavailable');
+}
+
 const vvCmd: CommandModule = {
   config: {
     name: 'vv',
@@ -380,7 +419,12 @@ const vvCmd: CommandModule = {
     const quotedMessage = contextInfo?.quotedMessage;
     const sessionId = context.sessionId;
 
-    type Candidate = { message: WAMessage; mediaType: MediaType; stored?: StoredViewOnce };
+    type Candidate = {
+      message?: WAMessage;
+      mediaType: MediaType;
+      stored?: StoredViewOnce;
+      buffer?: Buffer;
+    };
     const candidates: Candidate[] = [];
 
     // 1. Exact message we captured when it arrived.
@@ -391,6 +435,15 @@ const vvCmd: CommandModule = {
         mediaType: rememberedById.mediaType,
         stored: rememberedById,
       });
+    } else {
+      // 1b. A file saved during a previous run (survives restarts).
+      const saved = findSavedMedia(sessionId, contextInfo?.stanzaId);
+      if (saved) {
+        candidates.push({
+          mediaType: saved.mediaType,
+          buffer: fs.readFileSync(saved.filepath),
+        });
+      }
     }
 
     // 2. The message being replied to.
@@ -426,11 +479,13 @@ const vvCmd: CommandModule = {
     let lastCandidate: Candidate | null = null;
     for (const candidate of candidates) {
       try {
-        const buffer = candidate.stored
-          ? await resolveStoredBuffer(context.socket, candidate.stored)
-          : await downloadBuffer(context.socket, candidate.message);
+        const buffer = candidate.buffer
+          ? candidate.buffer
+          : candidate.stored
+            ? await resolveStoredBuffer(context.socket, candidate.stored)
+            : await downloadBuffer(context.socket, candidate.message!);
 
-        if (!candidate.stored) {
+        if (!candidate.stored && !candidate.buffer) {
           // Keep a copy on disk so a retry does not depend on WhatsApp again.
           writeToDisk(sessionId, contextInfo?.stanzaId, buffer, candidate.mediaType);
         }
@@ -451,11 +506,15 @@ const vvCmd: CommandModule = {
 
     log.error(
       `[ViewOnce] Could not save view-once media: ${(lastError as Error)?.message || lastError}` +
-        `${lastCandidate ? ` (${describeMedia(lastCandidate.message)})` : ''}`,
+        `${lastCandidate?.message ? ` (${describeMedia(lastCandidate.message)})` : ''}` +
+        ` stanza=${contextInfo?.stanzaId || 'none'}`,
       lastError as object,
     );
     await context.socket.sendMessage(chatId, {
-      text: '❌ Failed to save media. View once media may have expired.',
+      text:
+        "❌ View-once media isn't available on this device.\n\n" +
+        'WhatsApp no longer sends view-once photos/videos to linked (web) devices, ' +
+        "so they can't be downloaded here — even from a quoted message.",
     });
   },
 };
