@@ -152,8 +152,10 @@ pnpm dev:new -- --session=staging --only
 > **View-once limitation:** since WhatsApp's November 2026 update, view-once
 > media is not sent to linked (web-class) devices at all — only an empty
 > placeholder arrives, and quoted view-once messages carry no media keys. This
-> affects every Baileys/whatsapp-web.js bot. The Android companion path is the
-> only known workaround: set `WA_BROWSER=android` and re-pair the session
+> affects every Baileys/whatsapp-web.js bot. `.vv` now asks the primary phone to
+> resend the original (works when the phone is online and still holds the
+> media). The Android companion path is the only known way to receive
+> view-once directly: set `WA_BROWSER=android` and pair a **new** session
 > (experimental, and some Business accounts are rejected).
 - `!gdlsticker <url/query> [pack|author] [-full|-cropped|-default] [-i nomor]` - Create sticker from gallery-dl supported URL or a plain keyword like `kucing`
 

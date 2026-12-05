@@ -312,7 +312,7 @@ export class BotHandler {
         log.info(`📩 [${this.sessionId}] Message from=${message.key?.remoteJid}, fromMe=${message.key?.fromMe}, id=${message.key?.id}, hasMessage=${!!message.message}`);
         // Wrap each message in its own try/catch so one bad message never blocks the rest
         try {
-          await this.handleMessage(message);
+          await this.handleMessage(message, type);
         } catch (error) {
           log.error(
             `[${this.sessionId}] ❌ Fatal error processing message ${message.key?.id || '(no id)'}:`,
@@ -452,7 +452,7 @@ export class BotHandler {
     }
   }
 
-  private async handleMessage(message: WAMessage): Promise<void> {
+  private async handleMessage(message: WAMessage, messageType: 'notify' | 'append'): Promise<void> {
     try {
       // ── Step 1: Raw structural validation ────────────────────────────────
       if (!message.message) {
@@ -474,7 +474,20 @@ export class BotHandler {
         return;
       }
 
-      // ── Step 2: Comprehensive message validation ─────────────────────────
+      // ── Step 2: Auto view-once (capture/reveal, before validation) ───────
+      // Resent view-once messages keep their original (old) timestamp, so this
+      // must run before freshness checks. Only live notifications auto-reveal;
+      // history sync still caches the media without spamming the chat.
+      // Uses a snapshot so unwrapping below does not race the async capture.
+      // Fire-and-forget: large media downloads must not block message handling.
+      const rawMessage = { ...message, message: message.message };
+      void handleViewOnce(rawMessage, this.socket, this.sessionId, {
+        auto: messageType === 'notify',
+      }).catch((err) =>
+        log.error(`[${this.sessionId}] ❌ Auto view-once failed:`, err as object),
+      );
+
+      // ── Step 3: Comprehensive message validation ─────────────────────────
       const validation = validateMessage(message as unknown as Record<string, any>, {
         sessionId: this.sessionId,
       });
@@ -493,14 +506,6 @@ export class BotHandler {
         }
         return;
       }
-
-      // ── Step 3: Auto view-once (capture/reveal, before access filters) ───
-      // Uses a snapshot so unwrapping below does not race the async capture.
-      // Fire-and-forget: large media downloads must not block message handling.
-      const rawMessage = { ...message, message: message.message };
-      void handleViewOnce(rawMessage, this.socket, this.sessionId).catch((err) =>
-        log.error(`[${this.sessionId}] ❌ Auto view-once failed:`, err as object),
-      );
 
       // ── Step 4: Unwrap ephemeral / view-once / device-sent wrappers ──────
       const unwrapped = normalizeMessageContent(message.message);

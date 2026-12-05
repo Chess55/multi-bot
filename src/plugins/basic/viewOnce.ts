@@ -404,6 +404,71 @@ export function isViewOncePlaceholder(msg: WAMessage): boolean {
   return Array.isArray(params) && params.includes('view_once_unavailable');
 }
 
+/** True when a message carries enough data to attempt a media download. */
+function hasDownloadableMedia(message?: WAMessage): boolean {
+  if (!message) return false;
+  const media = getMediaNode(message.message);
+  return !!(media?.node?.mediaKey && (media.node.url || media.node.directPath));
+}
+
+/** Wait for a specific message id to arrive with real media (e.g. after a resend). */
+function waitForMediaById(
+  socket: WASocket,
+  messageId: string,
+  timeoutMs: number,
+): Promise<WAMessage | null> {
+  return new Promise((resolve) => {
+    const finish = (value: WAMessage | null) => {
+      clearTimeout(timer);
+      socket.ev.off('messages.upsert', onUpsert as any);
+      resolve(value);
+    };
+
+    const onUpsert = (event: any) => {
+      const hit = (event?.messages || []).find(
+        (m: WAMessage) => m?.key?.id === messageId && hasDownloadableMedia(m),
+      );
+      if (hit) finish(hit);
+    };
+
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    socket.ev.on('messages.upsert', onUpsert as any);
+  });
+}
+
+/**
+ * Ask the primary phone to resend a message we only received as an empty
+ * placeholder. The phone's reply arrives as a fresh `messages.upsert` event.
+ * Used by `.vv` as a last resort before reporting the media as unavailable.
+ */
+async function requestMessageResend(
+  socket: WASocket,
+  chatId: string,
+  messageId: string | undefined,
+  participant?: string,
+): Promise<WAMessage | null> {
+  if (!messageId) return null;
+
+  const requester = (socket as any).requestPlaceholderResend;
+  if (typeof requester !== 'function') return null;
+
+  const waiting = waitForMediaById(socket, messageId, 12_000);
+  try {
+    await requester.call(socket, {
+      remoteJid: chatId,
+      id: messageId,
+      fromMe: false,
+      ...(participant ? { participant } : {}),
+    });
+  } catch (err) {
+    log.warn(
+      `[ViewOnce] Placeholder resend request failed: ${(err as Error)?.message || err}`,
+    );
+  }
+
+  return waiting;
+}
+
 const vvCmd: CommandModule = {
   config: {
     name: 'vv',
@@ -462,6 +527,29 @@ const vvCmd: CommandModule = {
         mediaType: rememberedByChat.mediaType,
         stored: rememberedByChat,
       });
+    }
+
+    // 4. Nothing usable cached or quoted: WhatsApp strips media keys from
+    //    quoted view-once messages, so ask the primary phone to resend it.
+    const hasCachedBytes = (stored?: StoredViewOnce) =>
+      !!stored && (!!stored.buffer || !!(stored.filepath && fs.existsSync(stored.filepath)));
+    const hasUsable = candidates.some(
+      (c) => !!c.buffer || hasCachedBytes(c.stored) || hasDownloadableMedia(c.message),
+    );
+
+    if (!hasUsable && contextInfo?.stanzaId) {
+      const resent = await requestMessageResend(
+        context.socket,
+        sourceChatId,
+        contextInfo.stanzaId,
+        contextInfo.participant,
+      );
+      if (resent) {
+        const media = getViewOnceMedia(resent.message, false);
+        if (media) {
+          candidates.unshift({ message: resent, mediaType: media.mediaType });
+        }
+      }
     }
 
     if (candidates.length === 0) {
@@ -530,6 +618,7 @@ export async function handleViewOnce(
   msg: WAMessage,
   socket: WASocket,
   sessionId: string,
+  options: { auto?: boolean } = {},
 ): Promise<void> {
   try {
     const chatId = msg.key?.remoteJid;
@@ -544,8 +633,20 @@ export async function handleViewOnce(
       message: media.message,
     } as WAMessage;
 
-    // Download immediately: view-once media becomes unavailable once opened.
     const messageId = msg.key?.id ?? undefined;
+
+    // Already captured with real bytes (e.g. the same message arriving again
+    // as a notification and as history sync): nothing left to do.
+    const existing = getViewOnceById(sessionId, messageId);
+    if (
+      existing &&
+      (existing.buffer ||
+        (existing.filepath && fs.existsSync(existing.filepath)))
+    ) {
+      return;
+    }
+
+    // Download immediately: view-once media becomes unavailable once opened.
     let buffer: Buffer | undefined;
     let filepath: string | undefined;
     try {
@@ -572,6 +673,7 @@ export async function handleViewOnce(
     );
 
     if (msg.key.fromMe) return;
+    if (options.auto === false) return;
     if (!isAutoViewOnceEnabled(sessionId)) return;
 
     const mediaBuffer = stored.buffer
