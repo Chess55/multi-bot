@@ -146,6 +146,8 @@ pnpm dev:new -- --session=staging --only
 - `!tiktok <url>` - Download TikTok video
 - `!yt <url>` - Download YouTube video
 - `!sticker` - Convert image/video to sticker (reply to media)
+- `!vv` / `!viewonce` - Save a view-once photo/video (reply to it)
+- `!autovv [on|off]` - Automatically save and re-send incoming view-once media
 - `!gdlsticker <url/query> [pack|author] [-full|-cropped|-default] [-i nomor]` - Create sticker from gallery-dl supported URL or a plain keyword like `kucing`
 
 AI mode can also create stickers from gallery/image URLs or keywords through the `gallery_dl_sticker` tool when the user asks naturally, for example: `jadiin stiker kucing` or `jadiin stiker dari <url>`.

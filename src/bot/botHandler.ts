@@ -15,6 +15,7 @@ import { rateLimiter } from '../utils/rateLimiter.js';
 import { log } from '../utils/logger.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
+import { handleViewOnce } from '../plugins/basic/viewOnce.js';
 
 moment.locale('jv');
 
@@ -479,6 +480,12 @@ export class BotHandler {
       // ── Step 3: Unwrap ephemeral / view-once / device-sent wrappers ──────
       const unwrapped = normalizeMessageContent(message.message);
       if (unwrapped) message.message = unwrapped;
+
+      // ── Step 3b: Auto view-once (capture/reveal, before access filters) ──
+      // Fire-and-forget: large media downloads must not block message handling.
+      void handleViewOnce(message, this.socket, this.sessionId).catch((err) =>
+        log.error(`[${this.sessionId}] ❌ Auto view-once failed:`, err as object),
+      );
 
       // ── Step 4: Simplify message ─────────────────────────────────────────
       const simplified = this.simplified(message);
