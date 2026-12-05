@@ -1,5 +1,5 @@
 import type { CommandModule } from '../../types/index.js';
-import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import { downloadMediaMessage, downloadContentFromMessage } from '@whiskeysockets/baileys';
 import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 import fs from 'fs';
 import path from 'path';
@@ -18,18 +18,39 @@ if (!fs.existsSync(VIEW_ONCE_DIR)) {
 type MediaType = 'image' | 'video';
 
 interface StoredViewOnce {
+  chatId: string;
+  messageId?: string;
   message: WAMessage;
   mediaType: MediaType;
   timestamp: number;
+  buffer?: Buffer;
+  filepath?: string;
+}
+
+interface SessionStore {
+  byChat: Map<string, StoredViewOnce>;
+  byId: Map<string, StoredViewOnce>;
 }
 
 /** How long a captured view-once stays available to the manual `.vv` command. */
 const STORAGE_TTL_MS = 30 * 60 * 1000;
 
-/** Keep at most this many chats cached in memory. */
+/** Keep at most this many chats cached per session. */
 const MAX_STORED_CHATS = 500;
 
-const viewOnceStorage = new Map<string, StoredViewOnce>();
+/** Abort a media download that stalls instead of hanging forever. */
+const DOWNLOAD_TIMEOUT_MS = 20_000;
+
+const stores = new Map<string, SessionStore>();
+
+function getStore(sessionId: string): SessionStore {
+  let store = stores.get(sessionId);
+  if (!store) {
+    store = { byChat: new Map(), byId: new Map() };
+    stores.set(sessionId, store);
+  }
+  return store;
+}
 
 const VIEW_ONCE_WRAPPERS = [
   'viewOnceMessage',
@@ -146,23 +167,65 @@ function buildMediaMessage(
   };
 }
 
-function rememberViewOnce(chatId: string, message: WAMessage, mediaType: MediaType): void {
-  viewOnceStorage.set(chatId, { message, mediaType, timestamp: Date.now() });
-
-  if (viewOnceStorage.size <= MAX_STORED_CHATS) return;
-
-  const cutoff = Date.now() - STORAGE_TTL_MS;
-  for (const [jid, stored] of viewOnceStorage) {
-    if (stored.timestamp < cutoff) viewOnceStorage.delete(jid);
-  }
+function safeName(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-function getRememberedViewOnce(chatId: string): StoredViewOnce | null {
-  const stored = viewOnceStorage.get(chatId);
+function storeViewOnce(
+  sessionId: string,
+  chatId: string,
+  messageId: string | undefined,
+  message: WAMessage,
+  mediaType: MediaType,
+  buffer?: Buffer,
+  filepath?: string,
+): StoredViewOnce {
+  const store = getStore(sessionId);
+  const stored: StoredViewOnce = {
+    chatId,
+    messageId,
+    message,
+    mediaType,
+    timestamp: Date.now(),
+    buffer,
+    filepath,
+  };
+
+  store.byChat.set(chatId, stored);
+  if (messageId) store.byId.set(messageId, stored);
+
+  if (store.byChat.size > MAX_STORED_CHATS) {
+    const cutoff = Date.now() - STORAGE_TTL_MS;
+    for (const [jid, entry] of store.byChat) {
+      if (entry.timestamp < cutoff) {
+        store.byChat.delete(jid);
+        if (entry.messageId) store.byId.delete(entry.messageId);
+      }
+    }
+  }
+
+  return stored;
+}
+
+function getViewOnceById(sessionId: string, messageId?: string): StoredViewOnce | null {
+  if (!messageId) return null;
+  const stored = getStore(sessionId).byId.get(messageId);
   if (!stored) return null;
 
   if (Date.now() - stored.timestamp > STORAGE_TTL_MS) {
-    viewOnceStorage.delete(chatId);
+    getStore(sessionId).byId.delete(messageId);
+    return null;
+  }
+
+  return stored;
+}
+
+function getViewOnceByChat(sessionId: string, chatId: string): StoredViewOnce | null {
+  const stored = getStore(sessionId).byChat.get(chatId);
+  if (!stored) return null;
+
+  if (Date.now() - stored.timestamp > STORAGE_TTL_MS) {
+    getStore(sessionId).byChat.delete(chatId);
     return null;
   }
 
@@ -176,27 +239,125 @@ function downloadBuffer(socket: WASocket, message: WAMessage): Promise<Buffer> {
     extra.reuploadRequest = (msg: WAMessage) => (socket as any).updateMediaMessage(msg);
   }
 
-  return downloadMediaMessage(message, 'buffer', {}, extra) as Promise<Buffer>;
+  return downloadWithFallback(message, extra);
 }
 
-/** Download, persist to disk and re-send the media as a normal message. */
-async function saveAndSend(
-  socket: WASocket,
-  chatId: string,
-  message: WAMessage,
+/** Extract the raw media node (`imageMessage` / `videoMessage`) from a message. */
+function getMediaNode(content: any): { node: any; mediaType: MediaType } | null {
+  const inner = unwrapViewOnce(content);
+  if (inner?.imageMessage) return { node: inner.imageMessage, mediaType: 'image' };
+  if (inner?.videoMessage) return { node: inner.videoMessage, mediaType: 'video' };
+  return null;
+}
+
+function describeMedia(message: WAMessage): string {
+  const media = getMediaNode(message.message);
+  if (!media) return 'no-media-node';
+
+  const node = media.node;
+  return [
+    `type=${media.mediaType}`,
+    `url=${node.url ? 'yes' : 'no'}`,
+    `directPath=${node.directPath ? 'yes' : 'no'}`,
+    `mediaKey=${node.mediaKey ? 'yes' : 'no'}`,
+    `fileLength=${node.fileLength ?? '?'}`,
+    `viewOnce=${node.viewOnce ? 'yes' : 'no'}`,
+  ].join(' ');
+}
+
+async function streamToBuffer(stream: any): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * Try the normal downloader first, then fall back to downloading directly
+ * from `directPath`. Quoted view-once messages often keep `directPath` +
+ * `mediaKey` but drop `url`, which makes `downloadMediaMessage` refuse them.
+ */
+async function downloadWithFallback(message: WAMessage, extra: any): Promise<Buffer> {
+  const options: any = { options: { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) } };
+
+  try {
+    return (await downloadMediaMessage(message, 'buffer', options, extra)) as Buffer;
+  } catch (primaryError) {
+    const media = getMediaNode(message.message);
+    if (!media?.node?.directPath || !media.node.mediaKey) throw primaryError;
+
+    try {
+      const stream = await downloadContentFromMessage(
+        {
+          mediaKey: media.node.mediaKey,
+          directPath: media.node.directPath,
+          url: media.node.url,
+        },
+        media.mediaType,
+        options,
+      );
+      return await streamToBuffer(stream);
+    } catch (fallbackError) {
+      log.warn(
+        `[ViewOnce] directPath download failed: ${(fallbackError as Error)?.message || fallbackError}`,
+      );
+      throw primaryError;
+    }
+  }
+}
+
+function writeToDisk(
+  sessionId: string,
+  messageId: string | undefined,
+  buffer: Buffer,
   mediaType: MediaType,
-  caption: string,
-): Promise<void> {
-  const buffer = await downloadBuffer(socket, message);
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+): string {
   const extension = mediaType === 'image' ? 'jpg' : 'mp4';
-  const filename = `viewonce_${timestamp}.${extension}`;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const filename = `${safeName(sessionId)}_${safeName(messageId || stamp)}.${extension}`;
 
   if (!fs.existsSync(VIEW_ONCE_DIR)) {
     fs.mkdirSync(VIEW_ONCE_DIR, { recursive: true });
   }
-  fs.writeFileSync(path.join(VIEW_ONCE_DIR, filename), buffer);
 
+  const filepath = path.join(VIEW_ONCE_DIR, filename);
+  fs.writeFileSync(filepath, buffer);
+  return filepath;
+}
+
+/** Return the media bytes from memory/disk, downloading only as a last resort. */
+async function resolveStoredBuffer(
+  socket: WASocket,
+  stored: StoredViewOnce,
+): Promise<Buffer> {
+  if (stored.buffer) return stored.buffer;
+
+  if (stored.filepath && fs.existsSync(stored.filepath)) {
+    stored.buffer = fs.readFileSync(stored.filepath);
+    return stored.buffer;
+  }
+
+  const buffer = await downloadBuffer(socket, stored.message);
+  stored.buffer = buffer;
+  if (!stored.filepath) {
+    stored.filepath = writeToDisk(
+      'cache',
+      stored.messageId,
+      buffer,
+      stored.mediaType,
+    );
+  }
+  return buffer;
+}
+
+async function sendMedia(
+  socket: WASocket,
+  chatId: string,
+  buffer: Buffer,
+  mediaType: MediaType,
+  caption: string,
+): Promise<void> {
   if (mediaType === 'image') {
     await socket.sendMessage(chatId, { image: buffer, caption });
   } else {
@@ -217,21 +378,40 @@ const vvCmd: CommandModule = {
     const sourceChatId = context.message.key?.remoteJid || chatId;
     const contextInfo = getContextInfo(context.message.message);
     const quotedMessage = contextInfo?.quotedMessage;
+    const sessionId = context.sessionId;
 
-    // 1. Prefer the message being replied to.
-    let media =
-      quotedMessage &&
-      buildMediaMessage(sourceChatId, quotedMessage, contextInfo?.stanzaId, false);
+    type Candidate = { message: WAMessage; mediaType: MediaType; stored?: StoredViewOnce };
+    const candidates: Candidate[] = [];
 
-    // 2. Fall back to the last view-once captured in this chat.
-    if (!media) {
-      const remembered = getRememberedViewOnce(sourceChatId);
-      if (remembered) {
-        media = { message: remembered.message, mediaType: remembered.mediaType };
+    // 1. Exact message we captured when it arrived.
+    const rememberedById = getViewOnceById(sessionId, contextInfo?.stanzaId);
+    if (rememberedById) {
+      candidates.push({
+        message: rememberedById.message,
+        mediaType: rememberedById.mediaType,
+        stored: rememberedById,
+      });
+    }
+
+    // 2. The message being replied to.
+    if (quotedMessage) {
+      const built = buildMediaMessage(sourceChatId, quotedMessage, contextInfo?.stanzaId, false);
+      if (built) {
+        candidates.push({ message: built.message, mediaType: built.mediaType });
       }
     }
 
-    if (!media) {
+    // 3. Last view-once captured in this chat.
+    const rememberedByChat = getViewOnceByChat(sessionId, sourceChatId);
+    if (rememberedByChat && rememberedByChat !== rememberedById) {
+      candidates.push({
+        message: rememberedByChat.message,
+        mediaType: rememberedByChat.mediaType,
+        stored: rememberedByChat,
+      });
+    }
+
+    if (candidates.length === 0) {
       await context.socket.sendMessage(chatId, {
         text:
           'Reply to a view once message with *.vv* to save it.\n\n' +
@@ -242,29 +422,50 @@ const vvCmd: CommandModule = {
 
     await context.socket.sendMessage(chatId, { text: '⏳ Saving media...' });
 
-    try {
-      await saveAndSend(
-        context.socket,
-        chatId,
-        media.message,
-        media.mediaType,
-        `✅ View once ${media.mediaType} saved!`,
-      );
-    } catch (e: any) {
-      log.error('Save View Once Error:', e as object);
-      await context.socket.sendMessage(chatId, {
-        text: '❌ Failed to save media. View once media may have expired.',
-      });
+    let lastError: unknown = null;
+    let lastCandidate: Candidate | null = null;
+    for (const candidate of candidates) {
+      try {
+        const buffer = candidate.stored
+          ? await resolveStoredBuffer(context.socket, candidate.stored)
+          : await downloadBuffer(context.socket, candidate.message);
+
+        if (!candidate.stored) {
+          // Keep a copy on disk so a retry does not depend on WhatsApp again.
+          writeToDisk(sessionId, contextInfo?.stanzaId, buffer, candidate.mediaType);
+        }
+
+        await sendMedia(
+          context.socket,
+          chatId,
+          buffer,
+          candidate.mediaType,
+          `✅ View once ${candidate.mediaType} saved!`,
+        );
+        return;
+      } catch (e) {
+        lastError = e;
+        lastCandidate = candidate;
+      }
     }
+
+    log.error(
+      `[ViewOnce] Could not save view-once media: ${(lastError as Error)?.message || lastError}` +
+        `${lastCandidate ? ` (${describeMedia(lastCandidate.message)})` : ''}`,
+      lastError as object,
+    );
+    await context.socket.sendMessage(chatId, {
+      text: '❌ Failed to save media. View once media may have expired.',
+    });
   },
 };
 
 /**
  * Called for every incoming message by the bot handler.
  *
- * Always remembers view-once media so the manual `.vv` command can recover it
- * (even when auto-saving is off). When auto-save is enabled for this session,
- * the media is downloaded and re-sent to the chat right away.
+ * Downloads the media as soon as it arrives (before WhatsApp expires it) and
+ * keeps it in memory/on disk. The manual `.vv` command then just re-sends the
+ * cached copy. When auto-save is enabled, the media is also re-sent right away.
  */
 export async function handleViewOnce(
   msg: WAMessage,
@@ -284,19 +485,56 @@ export async function handleViewOnce(
       message: media.message,
     } as WAMessage;
 
-    // Remember it regardless of the auto-save setting so `.vv` still works.
-    rememberViewOnce(chatId, mediaMessage, media.mediaType);
+    // Download immediately: view-once media becomes unavailable once opened.
+    const messageId = msg.key?.id ?? undefined;
+    let buffer: Buffer | undefined;
+    let filepath: string | undefined;
+    try {
+      buffer = await downloadBuffer(socket, mediaMessage);
+      filepath = writeToDisk(sessionId, messageId, buffer, media.mediaType);
+    } catch (err) {
+      log.warn(
+        `[ViewOnce] [${sessionId}] Could not download view-once media on arrival: ${(err as Error)?.message || err} (${describeMedia(mediaMessage)})`,
+      );
+    }
+
+    const stored = storeViewOnce(
+      sessionId,
+      chatId,
+      messageId,
+      mediaMessage,
+      media.mediaType,
+      buffer,
+      filepath,
+    );
+
+    log.info(
+      `[ViewOnce] [${sessionId}] Captured ${media.mediaType} (${buffer ? 'downloaded' : 'metadata only'}) in ${chatId.split('@')[0]}${messageId ? ` id=${messageId}` : ''}`,
+    );
 
     if (msg.key.fromMe) return;
     if (!isAutoViewOnceEnabled(sessionId)) return;
 
+    const mediaBuffer = stored.buffer
+      ? stored.buffer
+      : stored.filepath && fs.existsSync(stored.filepath)
+        ? fs.readFileSync(stored.filepath)
+        : null;
+
+    if (!mediaBuffer) {
+      log.warn(
+        `[ViewOnce] [${sessionId}] Auto-save skipped: media could not be downloaded (${chatId.split('@')[0]})`,
+      );
+      return;
+    }
+
     // Small human-like pause before revealing the media.
     await new Promise((r) => setTimeout(r, 600 + Math.random() * 900));
 
-    await saveAndSend(
+    await sendMedia(
       socket,
       chatId,
-      mediaMessage,
+      mediaBuffer,
       media.mediaType,
       `🔓 *View-once ${media.mediaType}*\n\nSaved automatically.`,
     );

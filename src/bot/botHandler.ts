@@ -460,7 +460,9 @@ export class BotHandler {
       }
 
       // ── Step 2: Comprehensive message validation ─────────────────────────
-      const validation = validateMessage(message as unknown as Record<string, any>);
+      const validation = validateMessage(message as unknown as Record<string, any>, {
+        sessionId: this.sessionId,
+      });
       log.info(`📩 [${this.sessionId}] Validation: valid=${validation.valid}, code=${validation.code || 'none'}, reason=${validation.reason || 'none'}`);
 
       if (!validation.valid) {
@@ -477,17 +479,19 @@ export class BotHandler {
         return;
       }
 
-      // ── Step 3: Unwrap ephemeral / view-once / device-sent wrappers ──────
-      const unwrapped = normalizeMessageContent(message.message);
-      if (unwrapped) message.message = unwrapped;
-
-      // ── Step 3b: Auto view-once (capture/reveal, before access filters) ──
+      // ── Step 3: Auto view-once (capture/reveal, before access filters) ───
+      // Uses a snapshot so unwrapping below does not race the async capture.
       // Fire-and-forget: large media downloads must not block message handling.
-      void handleViewOnce(message, this.socket, this.sessionId).catch((err) =>
+      const rawMessage = { ...message, message: message.message };
+      void handleViewOnce(rawMessage, this.socket, this.sessionId).catch((err) =>
         log.error(`[${this.sessionId}] ❌ Auto view-once failed:`, err as object),
       );
 
-      // ── Step 4: Simplify message ─────────────────────────────────────────
+      // ── Step 4: Unwrap ephemeral / view-once / device-sent wrappers ──────
+      const unwrapped = normalizeMessageContent(message.message);
+      if (unwrapped) message.message = unwrapped;
+
+      // ── Step 5: Simplify message ─────────────────────────────────────────
       const simplified = this.simplified(message);
       log.info(`📝 [${this.sessionId}] type=${simplified.type} text=${JSON.stringify(simplified.body ?? null)} isCmd=${simplified.isCmd} command=${simplified.command ?? 'none'}`);
       if (simplified.type === 'protocolMessage') {

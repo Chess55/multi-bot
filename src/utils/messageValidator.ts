@@ -26,9 +26,15 @@ export interface ValidationOptions {
   maxFutureOffsetSeconds?: number;
   /** Whether to allow self-sent messages (fromMe) through (default: false) */
   allowSelfMessages?: boolean;
+  /**
+   * Session/account id used to scope duplicate detection. Multi-session bots
+   * receive the same message id on several accounts; each account must be able
+   * to process it, so the duplicate cache must not be global.
+   */
+  sessionId?: string;
 }
 
-const DEFAULT_OPTIONS: Required<ValidationOptions> = {
+const DEFAULT_OPTIONS: Required<Omit<ValidationOptions, 'sessionId'>> = {
   maxBodyLength: 65536,
   maxMessageAgeSeconds: 3600,
   maxFutureOffsetSeconds: 30,
@@ -88,7 +94,9 @@ export function validateMessage(
   msg: Record<string, any>,
   options?: ValidationOptions,
 ): ValidationResult {
-  const opts: Required<ValidationOptions> = { ...DEFAULT_OPTIONS, ...options };
+  const opts = { ...DEFAULT_OPTIONS, ...options } as Required<Omit<ValidationOptions, 'sessionId'>> & {
+    sessionId?: string;
+  };
 
   // ── 1. Must have a message object ──────────────────────────────────────
   if (!msg.message || typeof msg.message !== 'object') {
@@ -115,15 +123,16 @@ export function validateMessage(
     return { valid: false, reason: 'Self-sent message ignored', code: 'FROM_ME_IGNORED' };
   }
 
-  // ── 4. Duplicate message detection ────────────────────────────────────
+  // ── 4. Duplicate message detection (scoped per session) ──────────────
   const msgId: string | undefined = msg.key.id;
   if (msgId) {
-    const lastSeen = recentMessageIds.get(msgId);
+    const dedupeKey = opts.sessionId ? `${opts.sessionId}:${msgId}` : msgId;
+    const lastSeen = recentMessageIds.get(dedupeKey);
     const now = Date.now();
     if (lastSeen && now - lastSeen < DUPLICATE_WINDOW_MS) {
       return { valid: false, reason: 'Duplicate message ID', code: 'DUPLICATE_MESSAGE' };
     }
-    recentMessageIds.set(msgId, now);
+    recentMessageIds.set(dedupeKey, now);
   }
 
   // ── 5. Body content validation ────────────────────────────────────────
