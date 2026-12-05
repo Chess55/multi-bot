@@ -125,7 +125,7 @@ ${commands.map(cmd => {
 ╰━━━━━━━━━━━━━━━━━━━╯`;
 
       try {
-        const imagePath = join(process.cwd(), 'public', 'light-yagami.png');
+        const imagePath = join(process.cwd(), 'public', 'menu-banner.png');
         const imageBuffer = readFileSync(imagePath);
         const resizedBuffer = await sharp(imageBuffer)
           .resize(800, 800, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })

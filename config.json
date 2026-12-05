@@ -1,6 +1,13 @@
 {
-  "ownerNumbers": ["233530692713@s.whatsapp.net", "6281578794887@s.whatsapp.net", "6283104500832@s.whatsapp.net"],
-  "prefixes": ["!"],
+  "ownerNumbers": ["233530692713@s.whatsapp.net"],
+  "prefixes": ["."],
+  "selfOnly": false,
+  "publicInGroups": false,
+  "publicCommands": [
+    "ping", "help", "sticker", "stickertoimage",
+    "tiktok", "instagram", "twitter", "facebook", "quick_reply", "pinterest", "pinsticker",
+    "joke", "quote", "calc", "translate", "weather", "define", "reverse", "binary"
+  ],
   "maintenance": false,
   "maintenanceMessage": "🔧 Bot sedang dalam maintenance. Silakan coba lagi nanti."
 }

@@ -1,20 +1,24 @@
 import type { CommandModule } from '../../types/index.js';
+import { getStatusSettings, updateStatusSettings } from '../../services/statusSettings.js';
 
 const autowatchCmd: CommandModule = {
   config: {
     name: 'autowatch',
-    description: 'Toggle auto view status updates',
-    usage: '!autowatch',
+    aliases: ['aw', 'autoview'],
+    description: 'Automatically view your contacts\' status updates',
+    usage: '.autowatch [on|off]',
     category: 'tools',
   },
-  handler: async function (context, _args: string[]): Promise<void> {
-    const sender = context.simplified?.user_id || context.fromJid;
-    const key = `autowatch_${sender}`;
-    const current = (global as any)[key] || false;
-    (global as any)[key] = !current;
-    const status = (global as any)[key] ? 'ON' : 'OFF';
+  handler: async function (context, args: string[]): Promise<void> {
+    const current = getStatusSettings(context.sessionId).autoWatch;
+    const arg = args[0]?.toLowerCase();
+    const next = arg === 'on' ? true : arg === 'off' ? false : !current;
+    updateStatusSettings(context.sessionId, { autoWatch: next });
+
     await context.socket.sendMessage(context.fromJid, {
-      text: `👁️ *Auto Watch Status:* ${status}\n\nWhen ON, bot will automatically view all status updates.`,
+      text: next
+        ? '👁️ *Auto watch is ON*\n\nNew status updates from your contacts will be marked as viewed automatically.\n\nTurn off: *.autowatch off*'
+        : '👁️ *Auto watch is OFF*\n\nStatus updates will no longer be viewed automatically.',
     });
   },
 };

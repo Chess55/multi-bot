@@ -5,7 +5,7 @@ import { dirname } from 'path';
 import type { WASocket } from '@whiskeysockets/baileys';
 import { log } from '../utils/logger.js';
 import type { PluginModule, CommandContext, CommandConfig, CategoryPlugin, CommandModule } from '../types/index.js';
-import { isOwner } from '../config/botConfig.js';
+import { isOwner, isOwnerAccount, HOST_ONLY_COMMANDS } from '../config/botConfig.js';
 import { rateLimiter } from '../utils/rateLimiter.js';
 import { userService } from '../services/userService.js';
 
@@ -268,6 +268,16 @@ export class PluginManager {
       }
 
       const participantJid = context.simplified?.user_id || context.fromJid;
+
+      // ── Host-only commands: never on accounts linked through the web ────
+      // (second safety net; botHandler already blocks these)
+      if (HOST_ONLY_COMMANDS.includes(resolvedCommand) && !isOwnerAccount(context.socket.user?.id)) {
+        log.info(`🚫 [PluginManager] "${resolvedCommand}" is host-only; refused on linked account`);
+        await context.socket.sendMessage(context.fromJid, {
+          text: '🔒 This command controls the bot\'s server, so only the main owner can use it.',
+        }).catch(() => {});
+        return true;
+      }
 
       // ── Check permissions ──────────────────────────────────────────────
       if (commandData.config.ownerOnly) {

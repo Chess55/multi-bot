@@ -34,17 +34,27 @@ export class SessionManager {
   private connectedSessions: Set<string> = new Set();
   private reconnectAttempts: Map<string, number> = new Map();
   private maxReconnectAttempts = 10;
+  /** Sessions deliberately removed — never auto-reconnect these. */
+  private purged: Set<string> = new Set();
   private sessionCallbacks: SessionCallback[] = [];
   private disconnectCallbacks: SessionDisconnectCallback[] = [];
   private saveCredsMap: Map<string, () => Promise<void>> = new Map();
-  private logger = pino(
-    { level: process.env.BAILEYS_LOG_LEVEL || 'silent' },
-    pinoPretty({
-      colorize: true,
-      translateTime: 'HH:MM:ss Z',
-      ignore: 'pid,hostname',
-    })
-  );
+  // Baileys' own log. Set BAILEYS_LOG_FILE (e.g. logs/baileys.log) to write
+  // it to a file as JSON lines instead of the console — needed for debug/trace,
+  // which are far too noisy for the terminal.
+  private logger = process.env.BAILEYS_LOG_FILE
+    ? pino(
+        { level: process.env.BAILEYS_LOG_LEVEL || 'debug' },
+        pino.destination({ dest: process.env.BAILEYS_LOG_FILE, mkdir: true, sync: false })
+      )
+    : pino(
+        { level: process.env.BAILEYS_LOG_LEVEL || 'silent' },
+        pinoPretty({
+          colorize: true,
+          translateTime: 'HH:MM:ss Z',
+          ignore: 'pid,hostname',
+        })
+      );
   private groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false });
   private qrStore: Map<string, string> = new Map();
   private pairingCodeStore: Map<string, string> = new Map();
@@ -71,6 +81,7 @@ export class SessionManager {
       this.sessions.delete(sessionId);
     }
 
+    this.purged.delete(sessionId);
     const { state, saveCreds } = await usePrismaAuthState(sessionId, forceClear);
     this.saveCredsMap.set(sessionId, saveCreds);
 
@@ -90,6 +101,14 @@ export class SessionManager {
           },
         })) as any;
       },
+    });
+
+    // WhatsApp now delivers status updates in a <status> stanza instead of
+    // <message>. This Baileys version has no handler for that tag and drops
+    // them silently. The content is identical to a message (pkmsg/skmsg), so
+    // hand it to Baileys' normal message pipeline for decryption.
+    (socket.ws as any).on('CB:status', (node: any) => {
+      (socket.ws as any).emit('CB:message', { ...node, tag: 'message' });
     });
 
     this.registerMessageHandlers(socket, sessionId, saveCreds);
@@ -238,11 +257,23 @@ export class SessionManager {
           `Connection closed for session ${sessionId} (code: ${statusCode ?? 'unknown'}, reason: ${lastDisconnect?.error?.message ?? 'none'}). Reconnecting: ${shouldReconnect}`
         );
 
+        if (this.purged.has(sessionId)) {
+          log.info(`[SessionManager] ${sessionId} was removed — not reconnecting`);
+          return;
+        }
+
         await this.updateWaSessionMeta(sessionId, {
           status: isLoggedOut ? 'logged_out' : 'disconnected',
           isActive: false,
           lastDisconnectedAt: new Date(),
         });
+
+        // Logged out (unlinked from the phone): its keys are useless now, so
+        // delete them; otherwise it is reloaded and fails on every restart.
+        if (isLoggedOut) {
+          await prisma.waAuthState.deleteMany({ where: { sessionId } }).catch(() => {});
+          log.info(`🧹 [SessionManager] Removed auth data for logged-out session: ${sessionId}`);
+        }
 
         if (shouldReconnect) {
           const attempts = this.reconnectAttempts.get(sessionId) || 0;
@@ -362,6 +393,36 @@ export class SessionManager {
     });
   }
 
+  /**
+   * Stop a session and delete everything stored for it.
+   * logout=true also unlinks it from the user's phone (for linked sessions).
+   */
+  async purgeSession(sessionId: string, logout = false): Promise<void> {
+    const socket = this.sessions.get(sessionId);
+    this.purged.add(sessionId); // stop auto-reconnect when the socket closes
+    if (socket) {
+      try {
+        if (logout && this.connectedSessions.has(sessionId)) await socket.logout();
+        else socket.end(undefined);
+      } catch {}
+    }
+    this.sessions.delete(sessionId);
+    this.connectedSessions.delete(sessionId);
+    this.saveCredsMap.delete(sessionId);
+    this.qrStore.delete(sessionId);
+    this.pairingCodeStore.delete(sessionId);
+    this.pairingRequests.delete(sessionId);
+    await prisma.waAuthState.deleteMany({ where: { sessionId } }).catch(() => {});
+    await prisma.waSession.deleteMany({ where: { sessionId } }).catch(() => {});
+    await this.triggerDisconnectCallbacks(sessionId);
+    this.reconnectAttempts.delete(sessionId);
+  }
+
+  /** Session ids that exist right now (connected or waiting to be linked). */
+  getSessionIds(): string[] {
+    return Array.from(this.sessions.keys());
+  }
+
   isConnected(sessionId: string): boolean {
     return this.connectedSessions.has(sessionId);
   }
@@ -428,15 +489,22 @@ export class SessionManager {
     try {
       const credsRows = await prisma.waAuthState.findMany({
         where: { type: 'creds', key: 'creds' },
-        select: { sessionId: true },
+        select: { sessionId: true, value: true },
       });
       const seen = new Set<string>();
       const sessionIds: string[] = [];
       for (const r of credsRows) {
-        if (!seen.has(r.sessionId)) {
-          seen.add(r.sessionId);
-          sessionIds.push(r.sessionId);
+        if (seen.has(r.sessionId)) continue;
+        seen.add(r.sessionId);
+        // A session that never finished linking has no creds.me — reloading
+        // it would just sit on a QR code forever. Clean it up instead.
+        const me = (r.value as any)?.me;
+        if (!me) {
+          log.info(`🧹 [SessionManager] Skipping & removing unlinked session: ${r.sessionId}`);
+          await prisma.waAuthState.deleteMany({ where: { sessionId: r.sessionId } }).catch(() => {});
+          continue;
         }
+        sessionIds.push(r.sessionId);
       }
 
       const includeRaw = process.env.INCLUDE_SESSIONS?.trim();

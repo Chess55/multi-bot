@@ -1,3 +1,6 @@
+// Load sharp before anything pulls in canvas: on Windows both ship libvips
+// DLLs and whichever loads second fails with ERR_DLOPEN_FAILED.
+import 'sharp';
 import dotenv from 'dotenv';
 import { createSession, loadActiveSessions, disconnectAllSessions, getAllSessions } from './session/sessionHelper.js';
 import prisma from './database/prisma.js';

@@ -1,10 +1,10 @@
-import express from 'express';
-import cors from 'cors';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import QRCode from 'qrcode';
 import sessionManager from './session/sessionManager.js';
-import { createSession, disconnectSession, getAllSessions } from './session/sessionHelper.js';
+import { createSession, getAllSessions } from './session/sessionHelper.js';
 import prisma from './database/prisma.js';
 import { log } from './utils/logger.js';
 
@@ -14,8 +14,17 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(cors());
-app.use(express.json());
+// Sessions people create from the public page get this prefix + a random id.
+const GUEST_PREFIX = 'guest_';
+// How many linked guest accounts the bot will run at once.
+const MAX_GUEST_SESSIONS = Number(process.env.MAX_GUEST_SESSIONS || 20);
+// A guest has this long to finish linking before the attempt is thrown away.
+const LINK_TIMEOUT_MS = 3 * 60 * 1000;
+
+// Behind the Cloudflare tunnel every request arrives from localhost; trust it
+// so req.ip is the visitor's real address (used for rate limiting).
+app.set('trust proxy', 'loopback');
+app.use(express.json({ limit: '10kb' }));
 const publicDir = path.join(__dirname, '../public');
 app.use(express.static(publicDir));
 
@@ -23,147 +32,196 @@ app.get('/', (_req, res) => {
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 
+// ─── Helpers ──────────────────────────────────────────────────────────────
+
+const isGuestId = (id: string) => /^guest_[a-f0-9]{16}$/.test(id);
+
+// Link attempts started from the web page and still within their time limit.
+// (While WhatsApp restarts the connection right after linking, the session is
+// briefly missing from the session list; this keeps polling from saying
+// "expired" during that moment.)
+const linkAttempts = new Set<string>();
+
+/** Simple in-memory rate limit: `max` hits per `windowMs` per IP and key. */
+const hits = new Map<string, number[]>();
+function rateLimit(key: string, max: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const id = `${key}:${req.ip}`;
+    const now = Date.now();
+    const recent = (hits.get(id) || []).filter((t) => now - t < windowMs);
+    if (recent.length >= max) {
+      return res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
+    }
+    recent.push(now);
+    hits.set(id, recent);
+    next();
+  };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, times] of hits) {
+    if (times.every((t) => now - t > 60 * 60 * 1000)) hits.delete(id);
+  }
+}, 10 * 60 * 1000).unref();
+
+/** Admin routes need the ADMIN_PASSWORD from .env in the x-admin-password header. */
+function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const expected = process.env.ADMIN_PASSWORD;
+  if (!expected) {
+    return res.status(503).json({ error: 'Admin is disabled. Set ADMIN_PASSWORD in .env and restart the bot.' });
+  }
+  const given = String(req.header('x-admin-password') || '');
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  if (!crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Wrong admin password' });
+  }
+  next();
+}
+
+async function sessionState(sessionId: string) {
+  if (sessionManager.isConnected(sessionId)) return { connected: true };
+  const pairingCode = sessionManager.getPairingCode(sessionId);
+  const qr = sessionManager.getQR(sessionId);
+  return {
+    connected: false,
+    pairingCode: pairingCode || null,
+    qr: qr ? await QRCode.toDataURL(qr, { width: 256, margin: 2 }) : null,
+  };
+}
+
+/** Throw away a guest link attempt that was never completed. */
+function scheduleLinkTimeout(sessionId: string) {
+  linkAttempts.add(sessionId);
+  setTimeout(async () => {
+    linkAttempts.delete(sessionId);
+    if (!sessionManager.isConnected(sessionId)) {
+      log.info(`⌛ [Web] Link attempt ${sessionId} expired — removing`);
+      await sessionManager.purgeSession(sessionId).catch(() => {});
+    }
+  }, LINK_TIMEOUT_MS).unref();
+}
+
+// ─── Public routes ────────────────────────────────────────────────────────
+
 app.get('/api/status', (_req, res) => {
   res.json({ status: 'online', bot: process.env.BOT_NAME || 'Bot' });
-});
-
-app.get('/api/qr/:sessionId', async (req, res) => {
-  try {
-    const { sessionId } = req.params;
-    const qr = sessionManager.getQR(sessionId);
-    const pairingCode = sessionManager.getPairingCode(sessionId);
-    const connected = sessionManager.isConnected(sessionId);
-
-    if (connected) {
-      return res.json({ qr: null, connected: true });
-    }
-
-    if (pairingCode) {
-      return res.json({ qr: null, connected: false, pairingCode });
-    }
-
-    if (qr) {
-      const qrDataUrl = await QRCode.toDataURL(qr, { width: 256, margin: 2 });
-      return res.json({ qr: qrDataUrl, connected: false });
-    }
-
-    return res.json({ qr: null, connected: false });
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to get QR code' });
-  }
-});
-
-app.post('/api/pairing/:sessionId', async (req, res) => {
-  try {
-    const { sessionId } = req.params;
-    const { phoneNumber } = req.body;
-    if (!phoneNumber) {
-      return res.status(400).json({ error: 'Phone number required' });
-    }
-    const cleanPhone = phoneNumber.replace(/[^0-9]/g, '');
-
-    // Check if session exists
-    let socket = await sessionManager.getSession(sessionId);
-    if (!socket) {
-      return res.status(500).json({ error: 'Session not found. Create session first.' });
-    }
-
-    // Check if already connected
-    if (sessionManager.isConnected(sessionId)) {
-      return res.status(400).json({ error: 'Session already connected' });
-    }
-
-    log.info(`[Pairing] Requesting pairing code for ${sessionId} (phone: ${cleanPhone})`);
-
-    const code = await sessionManager.requestPairingCode(sessionId, cleanPhone);
-    if (code) {
-      log.info(`[Pairing] SUCCESS: code ${code} for ${sessionId} (phone: ${cleanPhone})`);
-      res.json({ success: true, code });
-    } else {
-      res.status(500).json({ error: 'Failed to generate pairing code. Check terminal for errors.' });
-    }
-  } catch (error) {
-    log.error(`[Pairing] Error:`, error as object);
-    res.status(500).json({ error: 'Failed to request pairing code' });
-  }
-});
-
-app.get('/api/sessions', async (_req, res) => {
-  try {
-    const sessions = await getAllSessions();
-    const activeSessions = Array.from(sessions.keys());
-    const dbSessions = await prisma.waSession.findMany().catch(() => []);
-
-    const sessionList = dbSessions.map((s) => ({
-      sessionId: s.sessionId,
-      status: s.status || 'unknown',
-      isActive: s.isActive,
-      phoneNumber: s.phoneNumber,
-      lastConnectedAt: s.lastConnectedAt,
-      lastDisconnectedAt: s.lastDisconnectedAt,
-      lastQrAt: s.lastQrAt,
-      isAlive: activeSessions.includes(s.sessionId),
-    }));
-
-    res.json({ sessions: sessionList });
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to list sessions' });
-  }
-});
-
-app.post('/api/sessions', async (req, res) => {
-  try {
-    const { sessionId } = req.body;
-    if (!sessionId) {
-      return res.status(400).json({ error: 'Session ID required' });
-    }
-
-    // Force clear existing session data completely
-    try { await sessionManager.disconnectSession(sessionId); } catch {}
-
-    // Also clear ALL auth data from DB for this session
-    try {
-      const { default: prisma } = await import('./database/prisma.js');
-      await prisma.waAuthState.deleteMany({ where: { sessionId } });
-      await prisma.waSession.deleteMany({ where: { sessionId } });
-    } catch {}
-
-    // Small delay to ensure cleanup is complete
-    await new Promise(r => setTimeout(r, 500));
-
-    await createSession(sessionId, true);
-
-    res.json({ success: true, sessionId, message: 'Session created.' });
-  } catch (error) {
-    res.status(500).json({ error: `Failed to create session: ${error}` });
-  }
-});
-
-app.delete('/api/sessions/:sessionId', async (req, res) => {
-  try {
-    const { sessionId } = req.params;
-    await disconnectSession(sessionId);
-    res.json({ success: true, message: `Session ${sessionId} disconnected` });
-  } catch (error) {
-    res.status(500).json({ error: `Failed to disconnect session: ${error}` });
-  }
 });
 
 app.get('/api/stats', async (_req, res) => {
   try {
     const sessions = await getAllSessions();
-
+    const connected = Array.from(sessions.keys()).filter((id) => sessionManager.isConnected(id)).length;
     res.json({
-      activeSessions: sessions.size,
+      activeSessions: connected,
       totalUsers: 0,
       totalMessages: 0,
       uptime: Math.floor(process.uptime()),
-      nodeVersion: process.version,
-      platform: process.platform,
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: 'Failed to get stats' });
   }
+});
+
+/**
+ * Start linking a WhatsApp account. Body: { phoneNumber?: string }
+ * With a phone number we return an 8-character pairing code; without one the
+ * page polls /api/link/:id for a QR code to scan.
+ */
+app.post('/api/link', rateLimit('link', 5, 10 * 60 * 1000), async (req, res) => {
+  try {
+    const raw = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : '';
+    const phone = raw.replace(/[^0-9]/g, '');
+    if (raw && (phone.length < 8 || phone.length > 15)) {
+      return res.status(400).json({ error: 'Enter your full number with country code, e.g. 233501234567' });
+    }
+
+    const guestCount = sessionManager.getSessionIds().filter((id) => id.startsWith(GUEST_PREFIX)).length;
+    if (guestCount >= MAX_GUEST_SESSIONS) {
+      return res.status(503).json({ error: 'The bot is full right now. Please try again later.' });
+    }
+
+    const sessionId = GUEST_PREFIX + crypto.randomBytes(8).toString('hex');
+    await createSession(sessionId, true);
+    scheduleLinkTimeout(sessionId);
+    log.info(`🔗 [Web] New link attempt ${sessionId}${phone ? ' (pairing code)' : ' (QR)'}`);
+
+    if (phone) {
+      const code = await sessionManager.requestPairingCode(sessionId, phone);
+      if (!code) {
+        linkAttempts.delete(sessionId);
+        await sessionManager.purgeSession(sessionId).catch(() => {});
+        return res.status(500).json({ error: 'Could not get a pairing code. Try again, or use the QR code.' });
+      }
+      return res.json({ sessionId, pairingCode: code });
+    }
+
+    res.json({ sessionId });
+  } catch (error) {
+    log.error('[Web] /api/link failed:', error as object);
+    res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  }
+});
+
+/** Poll the state of your own link attempt (only guest ids, which are unguessable). */
+app.get('/api/link/:sessionId', rateLimit('poll', 120, 60 * 1000), async (req, res) => {
+  const { sessionId } = req.params;
+  if (!isGuestId(sessionId)) return res.status(404).json({ error: 'Not found' });
+  const known = linkAttempts.has(sessionId) || sessionManager.getSessionIds().includes(sessionId);
+  if (!known) return res.json({ expired: true });
+  res.json(await sessionState(sessionId));
+});
+
+// ─── Admin routes (need ADMIN_PASSWORD) ───────────────────────────────────
+
+app.post('/api/admin/login', rateLimit('admin', 10, 15 * 60 * 1000), requireAdmin, (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/sessions', requireAdmin, async (_req, res) => {
+  try {
+    const live = sessionManager.getSessionIds();
+    const dbSessions = await prisma.waSession.findMany().catch(() => []);
+    const ids = new Set<string>([...dbSessions.map((s: any) => s.sessionId as string), ...live]);
+    const byId = new Map<string, any>(dbSessions.map((s: any) => [s.sessionId, s]));
+
+    const sessionList = Array.from(ids).map((id) => {
+      const s = byId.get(id);
+      return {
+        sessionId: id,
+        guest: id.startsWith(GUEST_PREFIX),
+        status: sessionManager.isConnected(id) ? 'connected' : s?.status || (id.startsWith(GUEST_PREFIX) ? 'linking' : 'unknown'),
+        phoneNumber: s?.phoneNumber || null,
+        lastConnectedAt: s?.lastConnectedAt || null,
+        isAlive: sessionManager.isConnected(id),
+      };
+    });
+
+    res.json({ sessions: sessionList });
+  } catch {
+    res.status(500).json({ error: 'Failed to list sessions' });
+  }
+});
+
+/** Admin: show a QR for an existing (e.g. your own) session that needs relinking. */
+app.get('/api/qr/:sessionId', requireAdmin, async (req, res) => {
+  res.json(await sessionState(req.params.sessionId));
+});
+
+/** Admin: remove a session completely (unlinks it from that phone too). */
+app.delete('/api/sessions/:sessionId', requireAdmin, async (req, res) => {
+  try {
+    const { sessionId } = req.params;
+    await sessionManager.purgeSession(sessionId, true);
+    log.info(`🗑️ [Web] Admin removed session ${sessionId}`);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: `Failed to remove session: ${error}` });
+  }
+});
+
+app.get('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
 });
 
 app.get('*', (_req, res) => {

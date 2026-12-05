@@ -3,217 +3,165 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Light Yagami Bot</title>
+    <meta name="theme-color" content="#000000">
+    <title>Light Yagami · Link WhatsApp</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=VT323&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 </head>
 <body>
-    <div class="bg"></div>
-    <div class="overlay"></div>
+    <div class="scanlines" aria-hidden="true"></div>
 
     <audio id="bgm" loop muted>
         <source src="bgm.m4a" type="audio/mp4">
     </audio>
 
-    <div class="wrapper">
-        <!-- Header -->
-        <header class="header">
-            <div class="brand">
-                <div class="logo">L</div>
-                <span>Light Yagami</span>
-            </div>
-            <div class="header-right">
-                <button class="music-toggle" id="musicBtn" onclick="toggleMusic()">
-                    <i class="fas fa-volume-xmark"></i>
-                </button>
-                <div class="status-chip">
-                    <span class="dot" id="pulseDot"></span>
-                    <span id="botStatus">Connecting...</span>
-                </div>
+    <main class="term">
+        <!-- Title bar -->
+        <header class="titlebar">
+            <span class="path">root@light-yagami:~</span>
+            <div class="titlebar-right">
+                <button class="music-toggle" id="musicBtn" onclick="toggleMusic()" aria-label="Toggle music">♪ off</button>
+                <span class="status-chip"><span class="dot" id="pulseDot"></span><span id="botStatus">connecting</span></span>
             </div>
         </header>
 
         <!-- Hero -->
-        <div class="hero">
-            <span class="tag">WHATSAPP BOT</span>
-            <h1 class="animated-title">
-                <span class="word" id="wordLight"></span>
-                <span class="word" id="wordYagami"></span>
-            </h1>
-            <p>Justice is written by me</p>
-        </div>
+        <section class="hero">
+            <pre class="ascii" role="img" aria-label="Light Yagami">██╗     ██╗ ██████╗ ██╗  ██╗████████╗    ██╗   ██╗ █████╗  ██████╗  █████╗ ███╗   ███╗██╗
+██║     ██║██╔════╝ ██║  ██║╚══██╔══╝    ╚██╗ ██╔╝██╔══██╗██╔════╝ ██╔══██╗████╗ ████║██║
+██║     ██║██║  ███╗███████║   ██║        ╚████╔╝ ███████║██║  ███╗███████║██╔████╔██║██║
+██║     ██║██║   ██║██╔══██║   ██║         ╚██╔╝  ██╔══██║██║   ██║██╔══██║██║╚██╔╝██║██║
+███████╗██║╚██████╔╝██║  ██║   ██║          ██║   ██║  ██║╚██████╔╝██║  ██║██║ ╚═╝ ██║██║
+╚══════╝╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝          ╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝╚═╝     ╚═╝╚═╝</pre>
+            <p class="tagline">WhatsApp bot. Justice is written by me.</p>
 
-        <!-- Stats -->
-        <div class="stats">
-            <div class="stat">
-                <i class="fas fa-mobile-screen"></i>
-                <div>
-                    <b id="statSessions">0</b>
-                    <small>Sessions</small>
-                </div>
+            <div class="bootlog" aria-live="polite">
+                <p><span class="pr">&gt;</span> linked accounts <b id="statSessions">0</b></p>
+                <p><span class="pr">&gt;</span> uptime <b id="statUptime">0m</b></p>
+                <span class="sr-only"><b id="statUsers">0</b><b id="statMessages">0</b></span>
             </div>
-            <div class="stat">
-                <i class="fas fa-users"></i>
-                <div>
-                    <b id="statUsers">0</b>
-                    <small>Users</small>
-                </div>
-            </div>
-            <div class="stat">
-                <i class="fas fa-comment"></i>
-                <div>
-                    <b id="statMessages">0</b>
-                    <small>Messages</small>
-                </div>
-            </div>
-            <div class="stat">
-                <i class="fas fa-clock"></i>
-                <div>
-                    <b id="statUptime">0m</b>
-                    <small>Uptime</small>
-                </div>
-            </div>
-        </div>
+        </section>
 
         <!-- Tabs -->
-        <div class="tab-bar">
-            <button class="tab active" data-tab="sessions" onclick="switchTab('sessions')">
-                <i class="fas fa-layer-group"></i> Sessions
-            </button>
-            <button class="tab" data-tab="new" onclick="switchTab('new')">
-                <i class="fas fa-plus"></i> New
-            </button>
-            <button class="tab" data-tab="channel" onclick="switchTab('channel')">
-                <i class="fas fa-tower-broadcast"></i> Channel
-            </button>
-        </div>
+        <nav class="tab-bar" aria-label="Sections">
+            <button class="tab active" data-tab="new" onclick="switchTab('new')">./connect</button>
+            <button class="tab" data-tab="channel" onclick="switchTab('channel')">./channel</button>
+            <button class="tab" data-tab="sessions" onclick="switchTab('sessions')">./admin</button>
+        </nav>
 
-        <!-- Tab: Sessions -->
-        <div class="panel active" id="tab-sessions">
-            <div id="sessionsList" class="sessions-list">
-                <div class="empty"><div class="spinner"></div> Loading...</div>
-            </div>
-        </div>
+        <!-- Tab: Connect (public) -->
+        <section class="panel active" id="tab-new">
+            <ol class="steps">
+                <li class="step active" id="step1">number</li>
+                <li class="step" id="step2"><span id="step2Label">link</span></li>
+                <li class="step" id="step3">done</li>
+            </ol>
 
-        <!-- Tab: New Session -->
-        <div class="panel" id="tab-new">
-            <!-- Steps -->
-            <div class="steps">
-                <div class="step done" id="step1"><span>1</span><small>Create</small></div>
-                <div class="line"></div>
-                <div class="step" id="step2"><span>2</span><small id="step2Label">Link</small></div>
-                <div class="line"></div>
-                <div class="step" id="step3"><span>3</span><small>Done</small></div>
-            </div>
-
-            <!-- Create Card -->
+            <!-- Start -->
             <div class="card" id="createCard">
-                <div class="card-icon"><i class="fas fa-link"></i></div>
-                <h2>New Session</h2>
-                <p class="sub">Enter session name and phone number with country code</p>
+                <h2>Link the bot to your WhatsApp</h2>
+                <p class="sub">The bot joins your account as a linked device. Then you type commands like <code>.menu</code> or <code>.tiktok &lt;link&gt;</code> in any chat.</p>
 
-                <div class="field">
-                    <label>Session Name</label>
-                    <input type="text" id="sessionName" placeholder="mybot, work, friend1" maxlength="30">
-                </div>
+                <label class="field" for="phoneNumber">
+                    <span class="field-label">your number, with country code</span>
+                    <span class="prompt-input"><span class="pr">$</span><input type="tel" id="phoneNumber" placeholder="233501234567" maxlength="20" autocomplete="tel" inputmode="numeric"></span>
+                </label>
+                <p class="hint">No + or spaces. 233 Ghana, 234 Nigeria, 1 US, 91 India.</p>
 
-                <div class="field">
-                    <label>Phone Number</label>
-                    <input type="tel" id="phoneNumber" placeholder="233505746530" maxlength="15">
-                    <span class="hint"><i class="fas fa-circle-info"></i> Country code without + or spaces. Examples: 233 (Ghana), 62 (Indonesia), 1 (US), 91 (India)</span>
-                </div>
-
-                <button class="btn" onclick="createSession()">
-                    <span id="btnText">Create & Link</span>
-                    <span id="btnLoader" class="spinner-sm hidden"></span>
+                <button class="btn" id="codeBtn" onclick="startLink('code')">
+                    <span id="btnText">Get pairing code</span>
+                    <span id="btnLoader" class="spinner-sm hidden" aria-hidden="true"></span>
                 </button>
+                <button class="btn-back" id="qrBtn" onclick="startLink('qr')">Scan a QR code instead</button>
+                <p class="error-text hidden" id="linkError" role="alert"></p>
+                <p class="fine-print">Only you can use the bot on your account. Remove it any time in WhatsApp → Settings → Linked devices.</p>
             </div>
 
-            <!-- Pairing Code -->
+            <!-- Pairing code -->
             <div class="card hidden" id="pairingCard">
-                <div class="card-icon pulse"><i class="fas fa-key"></i></div>
-                <h2>Pairing Code</h2>
-                <p class="sub">Enter this code on your phone: WhatsApp &rarr; Settings &rarr; Linked Devices</p>
+                <h2>Enter this code on your phone</h2>
+                <p class="sub">WhatsApp → Settings → Linked devices → Link a device → <b>Link with phone number instead</b></p>
 
                 <div class="code-box" id="pairingCode">----</div>
 
-                <button class="btn-copy" id="copyBtn" onclick="copyPairingCode()">
-                    <i class="fas fa-copy"></i> COPY CODE
-                </button>
+                <button class="btn-copy" id="copyBtn" onclick="copyPairingCode()">Copy code</button>
 
-                <div class="status-line">
-                    <span class="pulse-dot"></span>
-                    <span id="pairingStatusText">Waiting for linking...</span>
-                </div>
+                <p class="status-line"><span class="pulse-dot"></span><span id="pairingStatusText">Waiting for you to enter the code...</span></p>
 
-                <button class="btn-back" onclick="cancelSession()">
-                    <i class="fas fa-arrow-left"></i> Back
-                </button>
+                <button class="btn-back" onclick="cancelSession()">Back</button>
             </div>
 
-            <!-- QR Fallback -->
+            <!-- QR -->
             <div class="card hidden" id="qrCard">
-                <div class="card-icon pulse"><i class="fas fa-qrcode"></i></div>
-                <h2>Scan QR Code</h2>
-                <p class="sub">WhatsApp &rarr; Settings &rarr; Linked Devices &rarr; Link a Device</p>
+                <h2>Scan this QR code</h2>
+                <p class="sub">Open this page on a computer, then on your phone: WhatsApp → Settings → Linked devices → Link a device</p>
 
-                <div class="qr-box" id="qrContainer">
-                    <div class="spinner"></div>
-                </div>
+                <div class="qr-box" id="qrContainer"><div class="spinner"></div></div>
 
-                <div class="status-line">
-                    <span class="pulse-dot"></span>
-                    <span id="qrStatusText">Waiting for scan...</span>
-                </div>
+                <p class="status-line"><span class="pulse-dot"></span><span id="qrStatusText">Getting QR code...</span></p>
 
-                <button class="btn-back" onclick="cancelSession()">
-                    <i class="fas fa-arrow-left"></i> Back
-                </button>
+                <button class="btn-back" onclick="cancelSession()">Back</button>
             </div>
 
             <!-- Success -->
             <div class="card hidden" id="successCard">
-                <div class="check"><i class="fas fa-circle-check"></i></div>
-                <h2>Connected!</h2>
-                <p class="sub">Session is active and ready</p>
+                <p class="ok-line">[ OK ] linked</p>
+                <h2>You're connected</h2>
+                <p class="sub">Type <code>.menu</code> in any chat to see what the bot can do.</p>
 
-                <div class="features">
-                    <div class="feat"><i class="fas fa-terminal"></i> Commands in any chat</div>
-                    <div class="feat"><i class="fas fa-download"></i> TikTok, Instagram, YouTube</div>
-                    <div class="feat"><i class="fas fa-robot"></i> AI Chat</div>
-                    <div class="feat"><i class="fas fa-palette"></i> Sticker maker</div>
-                </div>
+                <ul class="features">
+                    <li class="feat"><code>.tiktok &lt;link&gt;</code> download videos</li>
+                    <li class="feat"><code>.sticker</code> turn a photo into a sticker</li>
+                    <li class="feat"><code>.ai &lt;question&gt;</code> ask the AI</li>
+                    <li class="feat"><code>.translate</code>, <code>.weather</code>, <code>.joke</code> and more</li>
+                </ul>
 
-                <button class="btn" onclick="resetSession()">
-                    <i class="fas fa-plus"></i> Create Another
-                </button>
+                <button class="btn-back" onclick="resetSession()">Done</button>
             </div>
-        </div>
+        </section>
 
         <!-- Tab: Channel -->
-        <div class="panel" id="tab-channel">
+        <section class="panel" id="tab-channel">
             <div class="card channel">
                 <div class="ch-header">
-                    <img src="channel-logo.jpg" alt="Max Shadows" class="ch-img">
+                    <img src="channel-logo.jpg" alt="" class="ch-img">
                     <div>
-                        <h3>Max Shadows</h3>
-                        <span class="ch-badge"><i class="fas fa-circle-check"></i> WhatsApp Channel</span>
+                        <h2>Max Shadows</h2>
+                        <span class="ch-badge">WhatsApp channel</span>
                     </div>
                 </div>
-                <p class="sub">Join for bot updates, tips & exclusive content</p>
-                <a href="https://whatsapp.com/channel/0029Vb6rpEcBVJl1VDOy323z" target="_blank" class="btn-whatsapp">
-                    <i class="fab fa-whatsapp"></i> Follow Channel
-                </a>
+                <p class="sub">Bot updates, new commands and tips.</p>
+                <a href="https://whatsapp.com/channel/0029Vb6rpEcBVJl1VDOy323z" target="_blank" rel="noopener" class="btn-whatsapp">Follow the channel</a>
             </div>
-        </div>
+        </section>
 
-        <!-- Footer -->
+        <!-- Tab: Admin -->
+        <section class="panel" id="tab-sessions">
+            <div class="card" id="adminLogin">
+                <h2>Admin</h2>
+                <p class="sub">Enter the admin password to see and remove linked accounts.</p>
+                <label class="field" for="adminPassword">
+                    <span class="field-label">password</span>
+                    <span class="prompt-input"><span class="pr">#</span><input type="password" id="adminPassword" autocomplete="current-password"></span>
+                </label>
+                <button class="btn" onclick="adminLogin()">Unlock</button>
+                <p class="error-text hidden" id="adminError" role="alert"></p>
+            </div>
+
+            <div class="hidden" id="adminArea">
+                <div id="sessionsList" class="sessions-list">
+                    <div class="empty"><div class="spinner"></div> loading...</div>
+                </div>
+                <button class="btn-back" onclick="adminLogout()">Lock</button>
+            </div>
+        </section>
+
         <footer>
-            <p>Built by <b>Max Shadows</b></p>
-            <p>Type <code>!menu</code> in WhatsApp to see all commands</p>
+            <p>Built by Max Shadows. Type <code>.menu</code> in WhatsApp for every command.<span class="cursor" aria-hidden="true">_</span></p>
         </footer>
-    </div>
+    </main>
 
     <script src="script.js"></script>
 </body>

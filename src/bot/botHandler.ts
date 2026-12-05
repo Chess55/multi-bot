@@ -1,7 +1,8 @@
-import { proto, WAMessage, WAMessageUpdate, WASocket, normalizeMessageContent } from '@whiskeysockets/baileys';
+import { proto, WAMessage, WAMessageUpdate, WASocket, normalizeMessageContent, jidNormalizedUser } from '@whiskeysockets/baileys';
+import { getStatusSettings } from '../services/statusSettings.js';
 import PluginManager from '../plugins/pluginManager.js';
 import { detectSocialMediaLink, downloadFromSocialMedia } from './autoDownload.js';
-import { getPrefixes, isMaintenance, getMaintenanceMessage, isOwner } from '../config/botConfig.js';
+import { getPrefixes, isMaintenance, getMaintenanceMessage, isOwner, isSelfOnly, getPublicCommands, isPublicInGroups, isOwnerAccount, HOST_ONLY_COMMANDS } from '../config/botConfig.js';
 import { isAIModeEnabled } from '../plugins/ai/aiCommand.js';
 import { isAIModeEnabled as isAIModeEnabledAsync, initAIModePersistence } from '../services/aiModePersistence.js';
 import { isAIGroupEnabled, initAIGroupToggle } from '../services/groupToggle.js';
@@ -229,8 +230,8 @@ export class BotHandler {
     const args =
       message && typeof message !== 'object'
         ? message.trim().split(/ +/).slice(1)
-        : message_prefix !== null
-          ? message_prefix.trim().split(/ +/).slice(1)
+        : message_prefix !== null && matchedPrefix
+          ? String(message_prefix).slice(matchedPrefix.length).trim().split(/ +/).slice(1)
           : [];
     const isCmd =
       message && typeof message !== 'object'
@@ -295,6 +296,18 @@ export class BotHandler {
       if (type !== 'notify' && type !== 'append') return;
 
       for (const message of messages) {
+        // Status updates go to the auto-watch / auto-like feature, not to commands
+        if (message.key?.remoteJid === 'status@broadcast') {
+          const kinds = message.message ? Object.keys(message.message).join(',') : 'none (could not decrypt)';
+          log.info(`📢 [${this.sessionId}] Status event: type=${type}, from=${message.key?.participant}, fromMe=${message.key?.fromMe}, content=${kinds}`);
+          const ageSec = Date.now() / 1000 - Number(message.messageTimestamp || 0);
+          if (type === 'notify' || (type === 'append' && ageSec < 24 * 60 * 60)) {
+            this.handleStatusUpdate(message).catch((err) =>
+              log.error(`[${this.sessionId}] ❌ Status auto-view failed:`, err as object));
+          }
+          continue;
+        }
+
         log.info(`📩 [${this.sessionId}] Message from=${message.key?.remoteJid}, fromMe=${message.key?.fromMe}, id=${message.key?.id}, hasMessage=${!!message.message}`);
         // Wrap each message in its own try/catch so one bad message never blocks the rest
         try {
@@ -349,6 +362,64 @@ export class BotHandler {
     });
 
     log.info(`✅ [BotHandler] All event handlers registered for session: ${this.sessionId}`);
+  }
+
+  /**
+   * Auto-view (and optionally react to) a contact's new status update,
+   * depending on this account's .autowatch / .autolike settings.
+   */
+  private seenStatusIds = new Set<string>();
+
+  private async handleStatusUpdate(message: WAMessage): Promise<void> {
+    if (message.key.fromMe || !message.message) return;
+    const statusId = message.key.id || '';
+    if (this.seenStatusIds.has(statusId)) return;
+    this.seenStatusIds.add(statusId);
+    if (this.seenStatusIds.size > 2000) this.seenStatusIds.clear();
+    // Ignore deletions, reactions and other non-content status events
+    if (message.message.protocolMessage || message.message.reactionMessage) return;
+
+    const settings = getStatusSettings(this.sessionId);
+    if (!settings.autoWatch && !settings.autoLike) {
+      log.info(`📢 [${this.sessionId}] Auto watch is off for this account — not viewing`);
+      return;
+    }
+
+    const poster = message.key.participant;
+    if (!poster) return;
+
+    // Small human-like pause before viewing
+    await new Promise((r) => setTimeout(r, 1000 + Math.random() * 2000));
+
+    await this.socket.readMessages([message.key]);
+    log.info(`👁️ [${this.sessionId}] Viewed status from ${poster.split('@')[0]}`);
+
+    if (!settings.autoLike) {
+      log.info(`❤️ [${this.sessionId}] Auto like is off for this account — viewed only (turn on with .autolike)`);
+      return;
+    }
+
+    // Short pause so the like doesn't land at the exact same moment as the view
+    await new Promise((r) => setTimeout(r, 800 + Math.random() * 1200));
+
+    // Address the reaction in the same format as the poster (LID or phone number),
+    // and include our own account so it syncs to our phone too.
+    const user: any = this.socket.user;
+    const meLid = user?.lid ? jidNormalizedUser(user.lid) : undefined;
+    const mePn = user?.id ? jidNormalizedUser(user.id) : undefined;
+    const me = poster.endsWith('@lid') ? (meLid || mePn) : (mePn || meLid);
+    const statusJidList = [poster, ...(me ? [me] : [])];
+
+    try {
+      await this.socket.sendMessage(
+        'status@broadcast',
+        { react: { key: message.key, text: settings.likeEmoji } },
+        { statusJidList },
+      );
+      log.info(`❤️ [${this.sessionId}] Reacted ${settings.likeEmoji} to status from ${poster.split('@')[0]}`);
+    } catch (err) {
+      log.error(`❤️ [${this.sessionId}] Could not react to status from ${poster.split('@')[0]} (statusJidList=${statusJidList.join(',')}):`, err as object);
+    }
   }
 
   private printLog(msg: ReturnType<typeof this.simplified>): void {
@@ -431,6 +502,52 @@ export class BotHandler {
       }
 
       this.printLog(simplified);
+
+      // ── Access control ────────────────────────────────────────────────
+      // Messages the bot itself sends via Baileys have ids starting with 3EB0.
+      // Skip those unless they are a command (WhatsApp Desktop/Web also uses
+      // 3EB0 ids, and your own commands typed there must still work).
+      if (simplified.fromMe && !simplified.isCmd && (message.key?.id || '').startsWith('3EB0')) {
+        return;
+      }
+
+      const isHostSession = isOwnerAccount(this.socket.user?.id);
+
+      // ── Linked accounts (people who connected through the web app) ──────
+      // They are the owner of their own account: every command, no limits —
+      // except the few that control this computer or other people's sessions.
+      if (!isHostSession && simplified.fromMe && simplified.isCmd && simplified.command) {
+        const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
+        if (resolved && HOST_ONLY_COMMANDS.includes(resolved)) {
+          log.info(`🔒 [${this.sessionId}] host-only "${resolved}" blocked on linked account`);
+          if (simplified.from) {
+            await this.socket.sendMessage(simplified.from, {
+              text: `🔒 *.${simplified.command}* controls the bot's server, so only the main owner can use it.`,
+            });
+          }
+          return;
+        }
+      }
+
+      if (!simplified.fromMe) {
+        // Self-only mode: ignore everyone else completely
+        if (isSelfOnly()) return;
+
+        // Other people: commands only, in DMs only (unless publicInGroups)
+        if (simplified.isGroup && !isPublicInGroups()) return;
+        if (!simplified.isCmd || !simplified.command) return;
+
+        const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
+        if (resolved && !getPublicCommands().includes(resolved)) {
+          log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
+          if (simplified.from) {
+            await this.socket.sendMessage(simplified.from, {
+              text: `🔒 *.${simplified.command}* is only available to the bot owner.\n\nSend *.menu* to see what you can use.`,
+            });
+          }
+          return;
+        }
+      }
 
       // ── Step 4: Process the message ──────────────────────────────────────
       await this.processMessage(message, simplified);
@@ -516,7 +633,7 @@ export class BotHandler {
       }
 
       // Check maintenance mode (only for commands, owners can bypass)
-      if (isMaintenance() && isCmd && !isOwner(user_id || '')) {
+      if (isMaintenance() && isCmd && !(simplified.fromMe || isOwner(user_id || ''))) {
         if (from) {
           await this.socket.sendMessage(from, { text: getMaintenanceMessage() });
         }
@@ -550,7 +667,7 @@ export class BotHandler {
 
           if ((isBotMentioned || isReplyToBot || isCalled || tagAll) && isAIGroupEnabled(from)) {
             // ── Daily limit: group AI ─────────────────────────────────
-            if (user_id && !isOwner(user_id) && premiumService.isGroupAiLimitEnabled()) {
+            if (user_id && !(simplified.fromMe || isOwner(user_id)) && premiumService.isGroupAiLimitEnabled()) {
               const groupAiCheck = await premiumService.checkGroupAiLimit(user_id);
               if (!groupAiCheck.allowed) {
                 const tierMsg = groupAiCheck.tier !== 'free'
@@ -599,7 +716,7 @@ export class BotHandler {
               return;
             }
             // ── Daily limit: private AI ──────────────────────────────
-            if (user_id && !isOwner(user_id) && premiumService.isPrivateAiLimitEnabled()) {
+            if (user_id && !(simplified.fromMe || isOwner(user_id)) && premiumService.isPrivateAiLimitEnabled()) {
               const privateAiCheck = await premiumService.checkPrivateAiLimit(user_id);
               if (!privateAiCheck.allowed) {
                 const tierMsg = privateAiCheck.tier !== 'free'
@@ -692,7 +809,7 @@ export class BotHandler {
         }
 
         // Premium daily limit check (only for commands that opt-in with limitEnabled: true)
-        if (cmdConfig?.limitEnabled === true && !isOwner(effectiveUserId) && premiumService.isCommandLimitEnabled()) {
+        if (cmdConfig?.limitEnabled === true && !(simplified.fromMe || isOwner(effectiveUserId)) && premiumService.isCommandLimitEnabled()) {
           const limitCheck = await premiumService.checkCommandLimit(effectiveUserId);
           if (!limitCheck.allowed) {
             log.info(`[${this.sessionId}] 🚫 Premium command limit reached for "${command}" by ${effectiveUserId.split('@')[0]} (tier: ${limitCheck.tier})`);

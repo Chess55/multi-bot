@@ -15,3 +15,7 @@ minimumReleaseAgeExclude:
   - ai@7.0.64
   - '@stazyu/baileys@0.2.1'
   - '@ai-sdk/openai-compatible@3.0.31'
+# Force one sharp version: on Windows two sharp/libvips versions in one
+# process break each other (ERR_DLOPEN_FAILED / VipsInterpretation errors).
+overrides:
+  sharp: 0.35.3
