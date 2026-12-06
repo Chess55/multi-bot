@@ -6,10 +6,16 @@ import { createSession, loadActiveSessions, disconnectAllSessions, getAllSession
 import prisma from './database/prisma.js';
 import { registerAllTools } from './tools/index.js';
 import { premiumService } from './services/premiumService.js';
-// Set console encoding to UTF-8 for emoji support on Windows
+// Set console encoding to UTF-8 for emoji support on Windows. Only a TTY
+// exposes setEncoding(); when output is redirected to a file or pipe the
+// stream is already byte-oriented and this call would throw.
 if (process.platform === 'win32') {
-  process.stdout.setEncoding('utf-8');
-  process.stderr.setEncoding('utf-8');
+  if (typeof (process.stdout as any).setEncoding === 'function') {
+    process.stdout.setEncoding('utf-8');
+  }
+  if (typeof (process.stderr as any).setEncoding === 'function') {
+    process.stderr.setEncoding('utf-8');
+  }
 }
 
 // Load environment variables
