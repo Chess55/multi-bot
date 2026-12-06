@@ -47,4 +47,5 @@ Thumbs.db
 instagram.txt
 
 temp
-.roo
+.roo# Runtime cache
+data/wa-version.json

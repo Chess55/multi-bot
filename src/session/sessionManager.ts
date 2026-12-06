@@ -5,7 +5,10 @@ import {
   ConnectionState,
   Browsers,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
+import { join } from 'path';
 import type { WASocket } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import pinoPretty from 'pino-pretty';
@@ -38,6 +41,57 @@ export type SessionDisconnectCallback = (sessionId: string) => void | Promise<vo
  * keep the web identity unless WA_BROWSER explicitly overrides it, since the
  * browser tuple only matters while pairing.
  */
+/**
+ * The WhatsApp Web version to connect with. WhatsApp rejects outdated versions
+ * with "405 Connection Failure", so:
+ *  1. ask WhatsApp Web itself for the current version,
+ *  2. else ask Baileys' GitHub for it,
+ *  3. else reuse the last version that worked (saved in data/wa-version.json),
+ *  4. else fall back to a known-good recent version.
+ * Looked up once per run and shared by all sessions.
+ */
+const KNOWN_GOOD_VERSION: [number, number, number] = [2, 3000, 1056491763];
+const versionCacheFile = join(process.cwd(), 'data', 'wa-version.json');
+let versionPromise: Promise<[number, number, number]> | null = null;
+
+function getWaVersion(): Promise<[number, number, number]> {
+  if (versionPromise) return versionPromise;
+  versionPromise = (async () => {
+    const save = (v: [number, number, number], source: string) => {
+      log.info(`📡 [SessionManager] Using WA Web version ${v.join('.')} (from ${source})`);
+      try {
+        mkdirSync(join(process.cwd(), 'data'), { recursive: true });
+        writeFileSync(versionCacheFile, JSON.stringify(v));
+      } catch {}
+      return v;
+    };
+
+    try {
+      const web = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10000) } as any);
+      if (web.isLatest) return save(web.version as [number, number, number], 'web.whatsapp.com');
+    } catch {}
+
+    try {
+      const gh = await fetchLatestBaileysVersion();
+      if (gh.isLatest) return save(gh.version as [number, number, number], 'Baileys GitHub');
+    } catch {}
+
+    try {
+      if (existsSync(versionCacheFile)) {
+        const cached = JSON.parse(readFileSync(versionCacheFile, 'utf-8'));
+        if (Array.isArray(cached) && cached.length === 3) {
+          log.warn(`📡 [SessionManager] Couldn't look up the WA version online; using last working one ${cached.join('.')}`);
+          return cached as [number, number, number];
+        }
+      }
+    } catch {}
+
+    log.warn(`📡 [SessionManager] Couldn't look up the WA version online; using built-in ${KNOWN_GOOD_VERSION.join('.')}`);
+    return KNOWN_GOOD_VERSION;
+  })();
+  return versionPromise;
+}
+
 function pickBrowser(registered: boolean): [string, string, string] {
   const setting = (process.env.WA_BROWSER || '').toLowerCase();
   const useAndroid =
@@ -103,8 +157,7 @@ export class SessionManager {
     const { state, saveCreds } = await usePrismaAuthState(sessionId, forceClear);
     this.saveCredsMap.set(sessionId, saveCreds);
 
-    const { version, isLatest } = await fetchLatestBaileysVersion();
-    log.info(`📡 [SessionManager] Using WA Web version ${version.join('.')} (latest: ${isLatest})`);
+    const version = await getWaVersion();
     const paired = !!(state.creds as any)?.me?.id;
     const browser = pickBrowser(paired);
     log.info(
