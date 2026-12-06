@@ -462,7 +462,7 @@ export class BotHandler {
           // companions; the server never sends the content, so this is not
           // recoverable locally.
           log.warn(
-            `👁️ [${this.sessionId}] View-once not delivered to this linked device (WhatsApp withholds it from web companions)`,
+            `👁️ [${this.sessionId}] View-once not delivered to this linked device (id=${message.key?.id || '?'} stub=${(message as any).messageStubType ?? 'none'} params=${JSON.stringify((message as any).messageStubParameters ?? [])})`,
           );
           return;
         }
