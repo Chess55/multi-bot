@@ -11,18 +11,18 @@ import { log } from '../../utils/logger.js';
 // WhiskeySockets/Baileys PR #1561 (present in the @whiskeysockets/baileys fork).
 //
 // Usage:
-//   !stickerpack                     → start a new collection (default name)
-//   !stickerpack Name|Publisher      → start a new collection with custom name
-//   !stickerpack add                 → (reply sticker/image/album) add to pack
-//   !stickerpack send                → send active collection as a sticker pack
-//   !stickerpack info                → show active collection status
-//   !stickerpack cancel              → discard active collection
-//   !stickerpack demo                → send a self-contained demo pack
+//   .stickerpack                     → start a new collection (default name)
+//   .stickerpack Name|Publisher      → start a new collection with custom name
+//   .stickerpack add                 → (reply sticker/image/album) add to pack
+//   .stickerpack send                → send active collection as a sticker pack
+//   .stickerpack info                → show active collection status
+//   .stickerpack cancel              → discard active collection
+//   .stickerpack demo                → send a self-contained demo pack
 //
 // Album (collapsed media) support:
-//   - Reply ke album yang sudah dikirim + `!stickerpack add` → semua media
+//   - Reply ke album yang sudah dikirim + `.stickerpack add` → semua media
 //     dalam album ditambahkan sekaligus.
-//   - Caption `!stickerpack add` pada media pertama sebuah album → semua
+//   - Caption `.stickerpack add` pada media pertama sebuah album → semua
 //     media anggota album ditambahkan sekaligus.
 // ---------------------------------------------------------------------------
 
@@ -328,7 +328,7 @@ const stickerPackCommand: CommandModule = {
     name: 'stickerpack',
     aliases: ['sp', 'spack', 'stikerpack', 'testpack'],
     description: 'Create and send a WhatsApp sticker pack (Baileys PR #1561 test)',
-    usage: '!stickerpack [Name|Publisher] | !stickerpack <add|send|info|cancel|demo>',
+    usage: '.stickerpack [Name|Publisher] | .stickerpack <add|send|info|cancel|demo>',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -377,11 +377,11 @@ const stickerPackCommand: CommandModule = {
         case 'tambah': {
           const coll = packCollectionStore.get(key);
           if (!coll) {
-            await reply('⚠️ Tidak ada pack aktif. Mulai dulu dengan `!stickerpack <Nama|Publisher>`');
+            await reply('⚠️ Tidak ada pack aktif. Mulai dulu dengan `.stickerpack <Nama|Publisher>`');
             return;
           }
           if (coll.stickers.length >= MAX_STICKERS) {
-            await reply(`❌ Pack sudah penuh (maksimal ${MAX_STICKERS} sticker). Kirim dengan \`!stickerpack send\` atau \`!stickerpack cancel\`.`);
+            await reply(`❌ Pack sudah penuh (maksimal ${MAX_STICKERS} sticker). Kirim dengan \`.stickerpack send\` atau \`.stickerpack cancel\`.`);
             return;
           }
 
@@ -397,7 +397,7 @@ const stickerPackCommand: CommandModule = {
             return;
           }
           await reply(
-            `✅ ${added} sticker(s) added to pack "${coll.name}" (total ${coll.stickers.length}/${MAX_STICKERS})${skipped > 0 ? `, ${skipped} skipped` : ''}.\nSend with \`!stickerpack send\`.`,
+            `✅ ${added} sticker(s) added to pack "${coll.name}" (total ${coll.stickers.length}/${MAX_STICKERS})${skipped > 0 ? `, ${skipped} skipped` : ''}.\nSend with \`.stickerpack send\`.`,
           );
           return;
         }
@@ -406,7 +406,7 @@ const stickerPackCommand: CommandModule = {
         case 'kirim': {
           const coll = packCollectionStore.get(key);
           if (!coll || coll.stickers.length === 0) {
-            await reply('⚠️ Pack is empty. Add stickers first (reply to media + `!stickerpack add`) or start a new one with `!stickerpack <Name>`.');
+            await reply('⚠️ Pack is empty. Add stickers first (reply to media + `.stickerpack add`) or start a new one with `.stickerpack <Name>`.');
             return;
           }
           await socket.sendMessage(fromJid, {
@@ -414,7 +414,7 @@ const stickerPackCommand: CommandModule = {
               name: coll.name,
               publisher: coll.publisher,
               packId: `sp-${Date.now().toString(36)}`,
-              description: `Test sticker pack via !stickerpack (${coll.stickers.length} sticker)`,
+              description: `Test sticker pack via .stickerpack (${coll.stickers.length} sticker)`,
               cover: coll.stickers[0].data,
               stickers: coll.stickers,
             },
@@ -427,10 +427,10 @@ const stickerPackCommand: CommandModule = {
         case 'status': {
           const coll = packCollectionStore.get(key);
           if (!coll || coll.stickers.length === 0) {
-            await reply('⚠️ Tidak ada pack aktif. Mulai dengan `!stickerpack <Nama|Publisher>`.');
+            await reply('⚠️ Tidak ada pack aktif. Mulai dengan `.stickerpack <Nama|Publisher>`.');
             return;
           }
-          await reply(`📦 *Pack aktif*\nNama: ${coll.name}\nPublisher: ${coll.publisher}\nSticker: ${coll.stickers.length}/${MAX_STICKERS}\n\nGunakan \`!stickerpack send\` untuk mengirim, \`!stickerpack cancel\` untuk membatalkan.`);
+          await reply(`📦 *Pack aktif*\nNama: ${coll.name}\nPublisher: ${coll.publisher}\nSticker: ${coll.stickers.length}/${MAX_STICKERS}\n\nGunakan \`.stickerpack send\` untuk mengirim, \`.stickerpack cancel\` untuk membatalkan.`);
           return;
         }
 
@@ -491,10 +491,10 @@ const stickerPackCommand: CommandModule = {
           if (targets.length > 0) {
             const { added, skipped } = await addMediaMessages(targets, coll);
             if (added > 0) {
-              await reply(`✅ Pack "${name}" created with ${added} sticker(s)${skipped > 0 ? `, ${skipped} skipped` : ''}.\nAdd more by replying to media + \`!stickerpack add\`, then \`!stickerpack send\`.`);              return;
+              await reply(`✅ Pack "${name}" created with ${added} sticker(s)${skipped > 0 ? `, ${skipped} skipped` : ''}.\nAdd more by replying to media + \`.stickerpack add\`, then \`.stickerpack send\`.`);              return;
             }
           }
-          await reply(`✅ Pack "${name}" (${publisher}) created.\nReply to a sticker/image/album then use \`!stickerpack add\` to add, \`!stickerpack send\` to send.`);
+          await reply(`✅ Pack "${name}" (${publisher}) created.\nReply to a sticker/image/album then use \`.stickerpack add\` to add, \`.stickerpack send\` to send.`);
           return;
         }
       }

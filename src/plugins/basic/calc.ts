@@ -4,14 +4,14 @@ const calcCmd: CommandModule = {
   config: {
     name: 'calc',
     description: 'Calculator',
-    usage: '!calc <expression>',
+    usage: '.calc <expression>',
     category: 'tools',
   },
   handler: async function (context, args: string[]): Promise<void> {
     const expression = args.join(' ');
     if (!expression) {
       await context.socket.sendMessage(context.fromJid, {
-        text: 'Usage: !calc <expression>\nExample: !calc 2+2*3',
+        text: 'Usage: .calc <expression>\nExample: .calc 2+2*3',
       });
       return;
     }

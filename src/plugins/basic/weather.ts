@@ -5,14 +5,14 @@ const weatherCmd: CommandModule = {
   config: {
     name: 'weather',
     description: 'Get weather info',
-    usage: '!weather <city>',
+    usage: '.weather <city>',
     category: 'tools',
   },
   handler: async function (context, args: string[]): Promise<void> {
     const city = args.join(' ');
     if (!city) {
       await context.socket.sendMessage(context.fromJid, {
-        text: 'Usage: !weather <city>\nExample: !weather London',
+        text: 'Usage: .weather <city>\nExample: .weather London',
       });
       return;
     }

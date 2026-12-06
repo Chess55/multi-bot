@@ -6,7 +6,7 @@ const instagramCommand: CommandModule = {
     name: 'instagram',
     aliases: ['ig', 'insta', 'igdl'],
     description: 'Download media from Instagram',
-    usage: '!instagram <instagram-url>',
+    usage: '.instagram <instagram-url>',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -14,7 +14,7 @@ const instagramCommand: CommandModule = {
 
     if (!url) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide an Instagram URL. Usage: !instagram <instagram-url>',
+        text: '❌ Please provide an Instagram URL. Usage: .instagram <instagram-url>',
       });
       return;
     }

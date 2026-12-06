@@ -5,13 +5,13 @@ const defineCmd: CommandModule = {
   config: {
     name: 'define',
     description: 'Define a word',
-    usage: '!define <word>',
+    usage: '.define <word>',
     category: 'tools',
   },
   handler: async function (context, args: string[]): Promise<void> {
     const word = args[0];
     if (!word) {
-      await context.socket.sendMessage(context.fromJid, { text: 'Usage: !define <word>' });
+      await context.socket.sendMessage(context.fromJid, { text: 'Usage: .define <word>' });
       return;
     }
     try {

@@ -30,14 +30,14 @@ const pinterestCommand: CommandModule = {
   config: {
     name: 'pinterest',
     aliases: ['pin'],
-    description: 'Search images on Pinterest. Can request multiple images: !pinterest <query> -count=5',
-    usage: '!pinterest <query> [-sticker] [-count=N]',
+    description: 'Search images on Pinterest. Can request multiple images: .pinterest <query> -count=5',
+    usage: '.pinterest <query> [-sticker] [-count=N]',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
     if (args.length === 0) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a search query. Usage: !pinterest <query> [-sticker] [-count=N]',
+        text: '❌ Please provide a search query. Usage: .pinterest <query> [-sticker] [-count=N]',
       });
       return;
     }

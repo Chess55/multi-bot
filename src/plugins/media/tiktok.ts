@@ -70,7 +70,7 @@ const tiktokCommand: CommandModule = {
     name: 'tiktok',
     aliases: ['tt', 'tiktokdl'],
     description: 'Download video from TikTok. Use --v2 or --v3 for alternative versions',
-    usage: '!tiktok <url> [--v2|--v3]',
+    usage: '.tiktok <url> [--v2|--v3]',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -80,7 +80,7 @@ const tiktokCommand: CommandModule = {
 
     if (!url) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a TikTok URL. Usage: !tiktok <url> [--v2|--v3]',
+        text: '❌ Please provide a TikTok URL. Usage: .tiktok <url> [--v2|--v3]',
       });
       return;
     }

@@ -6,7 +6,7 @@ const listSessionsCommand: CommandModule = {
     name: 'list_sessions',
     aliases: ['ls', 'sessions'],
     description: 'List all active sessions',
-    usage: '!list_sessions',
+    usage: '.list_sessions',
     category: 'session',
     adminOnly: true,
   },

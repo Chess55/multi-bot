@@ -6,7 +6,7 @@ const stickerToImageCommand: CommandModule = {
     name: 'stickerToImage',
     aliases: ['s2i', 'stickertoimg', 'toimg'],
     description: 'Convert sticker to image',
-    usage: '!stickerToImage (reply to a sticker)',
+    usage: '.stickerToImage (reply to a sticker)',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -18,7 +18,7 @@ const stickerToImageCommand: CommandModule = {
 
     if (!isSticker && !isQuotedSticker) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please reply to a sticker or send a sticker with the command.\nUsage: !stickerToImage',
+        text: '❌ Please reply to a sticker or send a sticker with the command.\nUsage: .stickerToImage',
       });
       return;
     }

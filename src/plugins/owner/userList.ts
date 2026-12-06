@@ -7,7 +7,7 @@ const command: CommandModule = {
     name: 'user',
     aliases: ['users', 'userlist'],
     description: 'List and manage bot users',
-    usage: '!user <list|stats>',
+    usage: '.user <list|stats>',
     category: 'owner',
     ownerOnly: true,
     cooldown: 3,
@@ -29,7 +29,7 @@ const command: CommandModule = {
         if (filter === 'active') statusFilter = 'active';
         else if (filter === 'inactive') statusFilter = 'inactive';
         else if (filter && filter !== 'all') {
-          await context.socket.sendMessage(from, { text: '❌ Usage: !user list <active|inactive|all>' });
+          await context.socket.sendMessage(from, { text: '❌ Usage: .user list <active|inactive|all>' });
           return;
         }
         const users = await userService.getUsers({ status: statusFilter, limit: 30 });
@@ -72,10 +72,10 @@ const command: CommandModule = {
       default:
         await context.socket.sendMessage(from, {
           text: `📋 *User Commands*\n\n` +
-            `*!user list active* — List active users (last 7 days)\n` +
-            `*!user list inactive* — List inactive users (>7 days)\n` +
-            `*!user list all* — List all users\n` +
-            `*!user stats* — User statistics`,
+            `*.user list active* — List active users (last 7 days)\n` +
+            `*.user list inactive* — List inactive users (>7 days)\n` +
+            `*.user list all* — List all users\n` +
+            `*.user stats* — User statistics`,
         });
     }
   },

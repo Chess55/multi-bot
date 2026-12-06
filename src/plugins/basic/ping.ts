@@ -6,7 +6,7 @@ const pingCommand: CommandModule = {
     name: 'ping',
     aliases: ['p'],
     description: 'Test bot response',
-    usage: '!ping',
+    usage: '.ping',
     category: 'general',
   },
   handler: async function (context, args: string[]): Promise<void> {

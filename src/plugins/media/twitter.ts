@@ -14,7 +14,7 @@ const twitterCommand: CommandModule = {
     name: 'twitter',
     aliases: ['x', 'tw', 'twdl', 'xdl'],
     description: 'Download media (video/image) from Twitter/X',
-    usage: '!twitter <twitter/x-url>\n!x <twitter/x-url>\nExample: !twitter https://twitter.com/user/status/123456\nExample: !x https://x.com/user/status/123456',
+    usage: '.twitter <twitter/x-url>\n.x <twitter/x-url>\nExample: .twitter https://twitter.com/user/status/123456\nExample: .x https://x.com/user/status/123456',
     category: 'media',
   },
   handler: async function (context: CommandContext, args: string[]): Promise<void> {
@@ -22,7 +22,7 @@ const twitterCommand: CommandModule = {
 
     if (!url) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a Twitter/X URL.\n\nUsage: !twitter <twitter/x-url>\n       !x <twitter/x-url>\n\nExample: !twitter https://twitter.com/user/status/123456\nExample: !x https://x.com/user/status/123456',
+        text: '❌ Please provide a Twitter/X URL.\n\nUsage: .twitter <twitter/x-url>\n       .x <twitter/x-url>\n\nExample: .twitter https://twitter.com/user/status/123456\nExample: .x https://x.com/user/status/123456',
       });
       return;
     }

@@ -5,7 +5,7 @@ const setGroupCommand: CommandModule = {
     name: 'setgroup',
     aliases: ['close', 'open'],
     description: 'Open or close group (admin only)',
-    usage: '!close or !open',
+    usage: '.close or .open',
     category: 'group',
     adminOnly: true,
     groupOnly: true,

@@ -6,7 +6,7 @@ const createSessionCommand: CommandModule = {
     name: 'create_session',
     aliases: ['cs', 'new_session'],
     description: 'Create a new session',
-    usage: '!create_session <session-id>',
+    usage: '.create_session <session-id>',
     category: 'session',
     adminOnly: true,
   },
@@ -15,7 +15,7 @@ const createSessionCommand: CommandModule = {
 
     if (!newSessionId) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a session ID. Usage: !create_session <session-id>',
+        text: '❌ Please provide a session ID. Usage: .create_session <session-id>',
       });
       return;
     }

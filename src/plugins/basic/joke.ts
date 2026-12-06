@@ -4,7 +4,7 @@ const jokeCmd: CommandModule = {
   config: {
     name: 'joke',
     description: 'Random joke',
-    usage: '!joke',
+    usage: '.joke',
     category: 'tools',
   },
   handler: async function (context, _args: string[]): Promise<void> {

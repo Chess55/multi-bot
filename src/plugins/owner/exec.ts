@@ -9,7 +9,7 @@ const execCommand: CommandModule = {
         name: 'exec',
         aliases: ['ex'],
         description: 'Execute shell commands',
-        usage: '!exec <command>',
+        usage: '.exec <command>',
         category: 'owner',
         ownerOnly: true,
     },

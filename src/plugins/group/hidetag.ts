@@ -5,7 +5,7 @@ const hidetagCommand: CommandModule = {
     name: 'hidetag',
     aliases: ['htag', 'ht', 'tagall'],
     description: 'Send a hidden tag message to all group members (admin only)',
-    usage: '!hidetag <message>',
+    usage: '.hidetag <message>',
     category: 'group',
     adminOnly: true,
     groupOnly: true,
@@ -23,7 +23,7 @@ const hidetagCommand: CommandModule = {
     const message = args.join(' ');
     if (!message) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a message to send\n\nUsage: !hidetag <message>',
+        text: '❌ Please provide a message to send\n\nUsage: .hidetag <message>',
       });
       return;
     }

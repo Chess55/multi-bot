@@ -9,7 +9,7 @@ const command: CommandModule = {
     name: 'premium',
     aliases: ['upgrade', 'tier'],
     description: 'Manage premium tiers and limit toggles',
-    usage: '!premium <set|remove|check|list|toggle|status>',
+    usage: '.premium <set|remove|check|list|toggle|status>',
     category: 'owner',
     cooldown: 2,
     limitEnabled: false,
@@ -27,7 +27,7 @@ const command: CommandModule = {
         const targetJid = args[1]?.includes('@s.whatsapp.net') ? args[1] : `${args[1]}@s.whatsapp.net`;
         const tier = args[2]?.toLowerCase();
         if (!targetJid || !tier || !['free', 'premium', 'pro'].includes(tier)) {
-          await context.socket.sendMessage(from, { text: '❌ Usage: !premium set <userId|phone> <free|premium|pro>' });
+          await context.socket.sendMessage(from, { text: '❌ Usage: .premium set <userId|phone> <free|premium|pro>' });
           return;
         }
         await userService.setTier(targetJid, tier);
@@ -43,7 +43,7 @@ const command: CommandModule = {
         }
         const targetJid = args[1]?.includes('@s.whatsapp.net') ? args[1] : `${args[1]}@s.whatsapp.net`;
         if (!targetJid) {
-          await context.socket.sendMessage(from, { text: '❌ Usage: !premium remove <userId|phone>' });
+          await context.socket.sendMessage(from, { text: '❌ Usage: .premium remove <userId|phone>' });
           return;
         }
         await userService.setTier(targetJid, 'free');
@@ -110,7 +110,7 @@ const command: CommandModule = {
         const state = args[2]?.toLowerCase();
         if (!type || !state || !['on', 'off'].includes(state)) {
           await context.socket.sendMessage(from, {
-            text: '❌ Usage:\n• `!premium toggle privateAi <on|off>`\n• `!premium toggle groupAi <on|off>`\n• `!premium toggle cmd <on|off>`',
+            text: '❌ Usage:\n• `.premium toggle privateAi <on|off>`\n• `.premium toggle groupAi <on|off>`\n• `.premium toggle cmd <on|off>`',
           });
           return;
         }
@@ -163,12 +163,12 @@ const command: CommandModule = {
       default:
         await context.socket.sendMessage(from, {
           text: `📋 *Premium Commands*\n\n` +
-            `*!premium set* <userId> <tier> — Set tier user (owner)\n` +
-            `*!premium remove* <userId> — Reset ke free (owner)\n` +
-            `*!premium check* [userId] — Cek tier & usage\n` +
-            `*!premium list* — List user premium (owner)\n` +
-            `*!premium toggle* <type> <on|off> — Toggle limit (owner)\n` +
-            `*!premium status* — Status sistem (owner)\n\n` +
+            `*.premium set* <userId> <tier> — Set tier user (owner)\n` +
+            `*.premium remove* <userId> — Reset ke free (owner)\n` +
+            `*.premium check* [userId] — Cek tier & usage\n` +
+            `*.premium list* — List user premium (owner)\n` +
+            `*.premium toggle* <type> <on|off> — Toggle limit (owner)\n` +
+            `*.premium status* — Status sistem (owner)\n\n` +
             `Tier: *free* (20/50/20) | *premium* (200/500/200) | *pro* (unlimited)\n` +
             `AI / Group AI / Command`,
         });

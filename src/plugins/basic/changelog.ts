@@ -6,12 +6,12 @@ const changelogCommand: CommandModule = {
     name: 'changelog',
     aliases: ['cl', 'update', 'perubahan'],
     description: 'See what\'s new in the bot',
-    usage: '!changelog',
+    usage: '.changelog',
     category: 'general',
   },
   handler: async function (context): Promise<void> {
     const prefixes = getPrefixes();
-    const matchedPrefix = context.simplified?.matchedPrefix || prefixes[0] || '!';
+    const matchedPrefix = context.simplified?.matchedPrefix || prefixes[0] || '.';
 
     const text = `╭━━━━━━━━━━━━━━━━━━╮
 ┃      📋 *CHANGELOG*     
@@ -26,7 +26,7 @@ const changelogCommand: CommandModule = {
 ┃   (t.me/addstickers) into WhatsApp
 ┃   sticker packs.
 ┃
-┃ • *Usage:* \`!tgstickerpack <url/name>\`
+┃ • *Usage:* \`.tgstickerpack <url/name>\`
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -36,7 +36,7 @@ const changelogCommand: CommandModule = {
 ┃   Pinterest at once, sent as one
 ┃   sticker pack (max 50).
 ┃
-┃ • *Usage:* \`!pinsticker <url/keyword>\`
+┃ • *Usage:* \`.pinsticker <url/keyword>\`
 ┃   or ask the AI directly.
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
@@ -52,8 +52,8 @@ const changelogCommand: CommandModule = {
 ┃   multiple media at once to create
 ┃   one pack (max 60 stickers).
 ┃
-┃ • *Usage:* \`!stickerpack <Name|Publisher>\`
-┃   → \`!stickerpack add\` → \`!stickerpack send\`
+┃ • *Usage:* \`.stickerpack <Name|Publisher>\`
+┃   → \`.stickerpack add\` → \`.stickerpack send\`
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 

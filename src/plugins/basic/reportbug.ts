@@ -7,7 +7,7 @@ const reportbugCommand: CommandModule = {
     name: 'reportbug',
     aliases: ['bug', 'lapor', 'report'],
     description: 'Report a bug or issue to the bot owner',
-    usage: '!reportbug <bug description>',
+    usage: '.reportbug <bug description>',
     category: 'general',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -15,7 +15,7 @@ const reportbugCommand: CommandModule = {
 
     if (!message) {
       await context.socket.sendMessage(context.fromJid, {
-        text: `❌ Format: ${context.simplified?.prefix || '!'}reportbug <bug description>\n\nExample: ${context.simplified?.prefix || '!'}reportbug TikTok download feature not working for certain links`,
+        text: `❌ Format: ${context.simplified?.prefix || '.'}reportbug <bug description>\n\nExample: ${context.simplified?.prefix || '.'}reportbug TikTok download feature not working for certain links`,
       });
       return;
     }

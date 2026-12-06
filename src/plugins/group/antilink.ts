@@ -4,7 +4,7 @@ const antilinkCmd: CommandModule = {
   config: {
     name: 'antilink',
     description: 'Toggle antilink (owner only)',
-    usage: '!antilink',
+    usage: '.antilink',
     category: 'group',
     ownerOnly: true,
     groupOnly: true,

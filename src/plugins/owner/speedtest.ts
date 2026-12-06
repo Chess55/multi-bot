@@ -224,7 +224,7 @@ const speedtestCommand: CommandModule = {
         name: 'speedtest',
         aliases: ['speed', 'net', 'networktest', 'nettest'],
         description: 'Test network speed, latency, and connection info (owner only)',
-        usage: '!speedtest\n!speedtest --simple (quick test without download)',
+        usage: '.speedtest\n.speedtest --simple (quick test without download)',
         category: 'owner',
         ownerOnly: true,
     },

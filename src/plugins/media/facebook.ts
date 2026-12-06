@@ -6,7 +6,7 @@ const facebookCommand: CommandModule = {
     name: 'facebook',
     aliases: ['fb', 'fbdl'],
     description: 'Download video from Facebook',
-    usage: '!facebook <facebook-url>',
+    usage: '.facebook <facebook-url>',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -14,7 +14,7 @@ const facebookCommand: CommandModule = {
 
     if (!url) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a Facebook URL. Usage: !facebook <facebook-url>',
+        text: '❌ Please provide a Facebook URL. Usage: .facebook <facebook-url>',
       });
       return;
     }

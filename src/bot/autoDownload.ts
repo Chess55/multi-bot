@@ -265,7 +265,7 @@ async function downloadYouTube(url: string, socket: WASocket, fromJid: string): 
     if (result.data?.result) {
       const processTime = ((Date.now() - startTime) / 1000).toFixed(2);
       await socket.sendMessage(fromJid, {
-        text: `🎥 YouTube download is not fully implemented yet. Use the !youtube command for manual download.\n\n⏱️ Process Time: ${processTime} seconds`,
+        text: `🎥 YouTube download is not fully implemented yet. Use the .youtube command for manual download.\n\n⏱️ Process Time: ${processTime} seconds`,
       });
       return {
         success: false,

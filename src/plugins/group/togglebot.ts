@@ -7,7 +7,7 @@ const togglebotCommand: CommandModule = {
     name: 'aigroup',
     aliases: ['gai', 'aiGroup'],
     description: 'Enable/disable AI in this group',
-    usage: '!aigroup on / !aigroup off',
+    usage: '.aigroup on / .aigroup off',
     category: 'group',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -47,7 +47,7 @@ const togglebotCommand: CommandModule = {
     if (!action || (action !== 'on' && action !== 'off')) {
       const statusText = currentStatus ? '🟢 *Active*' : '🔴 *Inactive*';
       await context.socket.sendMessage(context.fromJid, {
-        text: `📋 *AI Status in This Group:* ${statusText}\n\nUsage:\n• \`${context.simplified?.prefix || '!'}aigroup on\` — Enable AI\n• \`${context.simplified?.prefix || '!'}aigroup off\` — Disable AI`,
+        text: `📋 *AI Status in This Group:* ${statusText}\n\nUsage:\n• \`${context.simplified?.prefix || '.'}aigroup on\` — Enable AI\n• \`${context.simplified?.prefix || '.'}aigroup off\` — Disable AI`,
       });
       return;
     }

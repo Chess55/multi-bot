@@ -707,7 +707,7 @@ export class BotHandler {
               if (!groupAiCheck.allowed) {
                 const tierMsg = groupAiCheck.tier !== 'free'
                   ? `\n\n💡 You can upgrade to a higher tier to increase your limit.`
-                  : `\n\n💡 Upgrade to premium for 500 group AI chats/day: type *!premium check*`;
+                  : `\n\n💡 Upgrade to premium for 500 group AI chats/day: type *.premium check*`;
                 await this.socket.sendMessage(from, {
                   text: `❌ Your daily group AI limit is reached (${groupAiCheck.limit}/day). Try again tomorrow.${tierMsg}`,
                 });
@@ -756,7 +756,7 @@ export class BotHandler {
               if (!privateAiCheck.allowed) {
                 const tierMsg = privateAiCheck.tier !== 'free'
                   ? `\n\n💡 You can upgrade to a higher tier.`
-                  : `\n\n💡 Upgrade to premium: type *!premium check*`;
+                  : `\n\n💡 Upgrade to premium: type *.premium check*`;
                 await this.socket.sendMessage(from, {
                   text: `❌ Limit AI chat harian kamu habis (${privateAiCheck.limit}/hari). Coba lagi besok.${tierMsg}`,
                 });
@@ -880,7 +880,7 @@ export class BotHandler {
 
           if (!executed) {
             await this.socket.sendMessage(from, {
-              text: `❌ Command "${simplified.matchedPrefix || '!'}${command}" not found. Use ${simplified.matchedPrefix || '!'}help to see available commands.`,
+              text: `❌ Command "${simplified.matchedPrefix || '.'}${command}" not found. Use ${simplified.matchedPrefix || '.'}help to see available commands.`,
             });
           }
         } catch (error) {

@@ -15,7 +15,7 @@ const AICommand: CommandModule = {
     name: "ai",
     aliases: ["ask", "chatai", "aioff", "aion"],
     description: "Enable AI mode for chat",
-    usage: "!ai <question>",
+    usage: ".ai <question>",
     category: "ai",
   },
   onLoad() {
@@ -27,7 +27,7 @@ const AICommand: CommandModule = {
     if (args[0]?.toLowerCase() === "on") {
       await setAIModeEnabled(userId, true);
       await context.socket.sendMessage(context.fromJid, {
-        text: "✅ AI mode ON! All messages will be handled by AI.\n\nUse !aioff to disable AI mode.",
+        text: "✅ AI mode ON! All messages will be handled by AI.\n\nUse .aioff to disable AI mode.",
       });
       return;
     }
@@ -76,16 +76,16 @@ const AICommand: CommandModule = {
             "\n\n⚠️ Cannot connect to Ollama. Make sure Ollama is running and `OLLAMA_BASE_URL` is correct.";
         }
         info +=
-          "\n\nUse `!ai model <model name>` to change (owner only).";
+          "\n\nUse `.ai model <model name>` to change (owner only).";
       } else if (provider === "openai" || provider === "other") {
         // OpenAI-compatible custom API — try to fetch from endpoint /models
         models = await AIService.getAvailableModels(provider);
         if (models.length === 0) {
           info =
-            "\n\n⚠️ Cannot fetch model list from API. Set model manually with `!ai model <model name>`.";
+            "\n\n⚠️ Cannot fetch model list from API. Set model manually with `.ai model <model name>`.";
         } else {
           info =
-            "\n\nUse `!ai model <model name>` to change (owner only).";
+            "\n\nUse `.ai model <model name>` to change (owner only).";
         }
       } else {
         // openrouter
@@ -94,7 +94,7 @@ const AICommand: CommandModule = {
           models = AIService.getAvailableOpenRouterModels();
         }
         info =
-          "\n\nGunakan `!ai model <nama model>` untuk mengganti (hanya owner).";
+          "\n\nGunakan `.ai model <nama model>` untuk mengganti (hanya owner).";
       }
 
       const modelList = models.map((m: string) => `• ${m}`).join("\n");
@@ -117,11 +117,11 @@ const AICommand: CommandModule = {
       await context.socket.sendMessage(context.fromJid, {
         text: `📖 *Cara Penggunaan AI:*
 
-• ${context.simplified?.prefix || "!"}ai on - Aktifkan mode AI
-• ${context.simplified?.prefix || "!"}ai off - Nonaktifkan mode AI
-• ${context.simplified?.prefix || "!"}ai <pertanyaan> - Tanya AI langsung
-• ${context.simplified?.prefix || "!"}ai clear - Bersihkan percakapan
-${isOwner(userId) ? `• ${context.simplified?.prefix || "!"}ai model <nama model> - Ganti model AI (hanya owner)` : ""}
+• ${context.simplified?.prefix || "."}ai on - Aktifkan mode AI
+• ${context.simplified?.prefix || "."}ai off - Nonaktifkan mode AI
+• ${context.simplified?.prefix || "."}ai <pertanyaan> - Tanya AI langsung
+• ${context.simplified?.prefix || "."}ai clear - Bersihkan percakapan
+${isOwner(userId) ? `• ${context.simplified?.prefix || "."}ai model <nama model> - Ganti model AI (hanya owner)` : ""}
 
 🔹 Mode AI aktif: ${isAIModeEnabledSync(userId) ? "Ya" : "Tidak"}`,
       });

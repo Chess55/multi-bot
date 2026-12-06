@@ -32,7 +32,7 @@ export function loadConfig(): BotConfig {
   // Default config
   const defaultConfig: BotConfig = {
     ownerNumbers: [],
-    prefixes: ['!'],
+    prefixes: ['.'],
     maintenance: false,
     maintenanceMessage: '🔧 Bot is under maintenance. Please try again later.',
     selfOnly: false,
@@ -63,7 +63,7 @@ export function loadConfig(): BotConfig {
 
   // Fallback to environment variables
   const ownerNumbersEnv = process.env.OWNER_NUMBERS || '';
-  const prefixesEnv = process.env.PREFIXES || '!';
+  const prefixesEnv = process.env.PREFIXES || '.';
 
   config = {
     ownerNumbers: ownerNumbersEnv.split(',').map(n => n.trim()).filter(n => n.length > 0),

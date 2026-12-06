@@ -18,11 +18,11 @@ import { downloadTelegramStickerPack } from '../../utils/telegramSticker.js';
 //   - ffmpeg in PATH (or FFMPEG_BIN) for webm → animated webp conversion
 //
 // Usage:
-//   !tgstickerpack <t.me/addstickers url | pack-name> [Nama|Publisher]
+//   .tgstickerpack <t.me/addstickers url | pack-name> [Nama|Publisher]
 //
 // Examples:
-//   !tgstickerpack https://t.me/addstickers/DonutTheDog
-//   !tgstickerpack DonutTheDog MyPack|Bot-Baileys-AI
+//   .tgstickerpack https://t.me/addstickers/DonutTheDog
+//   .tgstickerpack DonutTheDog MyPack|Bot-Baileys-AI
 // ---------------------------------------------------------------------------
 
 const MAX_STICKERS = 60; // WhatsApp hard limit enforced by the Baileys fork
@@ -82,7 +82,7 @@ const telegramStickerPackCommand: CommandModule = {
     name: 'tgstickerpack',
     aliases: ['tgpack', 'tgstickers', 'tgs', 'telegramstickerpack', 'tgstikerpack'],
     description: 'Convert Telegram sticker pack (t.me/addstickers) to WhatsApp sticker pack',
-    usage: '!tgstickerpack <url/pack-name> [Name|Publisher] [--pack name] [--author name]',
+    usage: '.tgstickerpack <url/pack-name> [Name|Publisher] [--pack name] [--author name]',
     category: 'media',
     cooldown: 15,
   },
@@ -93,7 +93,7 @@ const telegramStickerPackCommand: CommandModule = {
     const parsed = parseArgs(args);
     if (!parsed) {
       await reply(
-        '❌ Please provide a Telegram sticker pack URL or name.\nUsage: `!tgstickerpack <t.me/addstickers url | pack-name> [Name|Publisher]`',
+        '❌ Please provide a Telegram sticker pack URL or name.\nUsage: `.tgstickerpack <t.me/addstickers url | pack-name> [Name|Publisher]`',
       );
       return;
     }
@@ -140,7 +140,7 @@ const telegramStickerPackCommand: CommandModule = {
           name: result.packName,
           publisher,
           packId: `tg-${Date.now().toString(36)}`,
-          description: `Telegram sticker pack "${result.packName}" (${selected.length} sticker, via !tgstickerpack on Staz AI Bot)`,
+          description: `Telegram sticker pack "${result.packName}" (${selected.length} sticker, via .tgstickerpack on Staz AI Bot)`,
           cover: packStickers[0].data,
           stickers: packStickers,
         },

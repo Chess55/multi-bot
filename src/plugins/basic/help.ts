@@ -24,7 +24,7 @@ const helpCommand: CommandModule = {
     name: 'help',
     aliases: ['h', 'menu'],
     description: 'Show all available commands',
-    usage: '!help',
+    usage: '.help',
     category: 'general',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -37,7 +37,7 @@ const helpCommand: CommandModule = {
     }
 
     const prefixes = getPrefixes();
-    const matchedPrefix = context.simplified?.matchedPrefix || prefixes[0] || '!';
+    const matchedPrefix = context.simplified?.matchedPrefix || prefixes[0] || '.';
 
     const senderJid = context.simplified?.user_id || context.fromJid || '';
     const isOwnerUser = isOwner(senderJid);
@@ -60,7 +60,7 @@ const helpCommand: CommandModule = {
 ┃
 ┃ ${command.config.description}
 ┃
-┃ ✦ *Usage:* \`${command.config.usage.replace('!', matchedPrefix)}\`${aliasesText}
+┃ ✦ *Usage:* \`${command.config.usage.replace(/^[!.]/, matchedPrefix)}\`${aliasesText}
 ┃ ✦ *Category:* ${categoryIcons[command.config.category || ''] || '📁'} ${command.config.category || 'general'}
 ┃ ✦ *Admin:* ${command.config.adminOnly ? '✅ Yes' : '❌ No'}
 ┃ ✦ *Owner:* ${command.config.ownerOnly ? '✅ Yes' : '❌ No'}
@@ -120,7 +120,7 @@ ${commands.map(cmd => {
 ┃
 ┃ ✦ *Session:* ${context.sessionId}
 ┃ ✦ *Prefix:* \`${matchedPrefix}\`
-┃ ✦ *Owner:* Max Shadows
+┃ ✦ *Owner:* Maxmillian
 ┃
 ╰━━━━━━━━━━━━━━━━━━━╯`;
 

@@ -200,7 +200,7 @@ const youtubeCommand: CommandModule = {
     name: 'youtube',
     aliases: ['yt', 'ytdl', 'play'],
     description: 'Download video/audio from YouTube or play music by song name',
-    usage: '!youtube <youtube-url> [format] [quality] [--doc]\n!play <song name> [--doc]\nExample: !youtube https://youtube.com/watch?v=xxx audio --doc\nExample: !play shape of you --doc',
+    usage: '.youtube <youtube-url> [format] [quality] [--doc]\n.play <song name> [--doc]\nExample: .youtube https://youtube.com/watch?v=xxx audio --doc\nExample: .play shape of you --doc',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -214,7 +214,7 @@ const youtubeCommand: CommandModule = {
 
     if (!firstArg) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a YouTube URL or song name.\n\nUsage: !youtube <youtube-url> [format] [quality] [--doc]\n       !play <song name> [--doc]\n\nExample: !youtube https://youtube.com/watch?v=xxx audio --doc\nExample: !play shape of you --doc',
+        text: '❌ Please provide a YouTube URL or song name.\n\nUsage: .youtube <youtube-url> [format] [quality] [--doc]\n       .play <song name> [--doc]\n\nExample: .youtube https://youtube.com/watch?v=xxx audio --doc\nExample: .play shape of you --doc',
       });
       return;
     }

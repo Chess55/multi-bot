@@ -5,7 +5,7 @@ const testbuttonCommand: CommandModule = {
         name: 'testbutton',
         aliases: ['tb', 'list'],
         description: 'Send an interactive list message',
-        usage: '!testbutton',
+        usage: '.testbutton',
         category: 'owner',
     },
     handler: async function (context, args: string[]): Promise<void> {

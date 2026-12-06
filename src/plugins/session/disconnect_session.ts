@@ -6,7 +6,7 @@ const disconnectSessionCommand: CommandModule = {
     name: 'disconnect_session',
     aliases: ['ds', 'kill_session'],
     description: 'Disconnect a session',
-    usage: '!disconnect_session <session-id>',
+    usage: '.disconnect_session <session-id>',
     category: 'session',
     adminOnly: true,
   },
@@ -15,7 +15,7 @@ const disconnectSessionCommand: CommandModule = {
 
     if (!targetSessionId) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a session ID. Usage: !disconnect_session <session-id>',
+        text: '❌ Please provide a session ID. Usage: .disconnect_session <session-id>',
       });
       return;
     }

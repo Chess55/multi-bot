@@ -8,7 +8,7 @@ const evalCommand: CommandModule = {
         name: 'eval',
         aliases: ['ev'],
         description: 'Evaluate JavaScript code with bot context',
-        usage: '!eval\n<code>',
+        usage: '.eval\n<code>',
         category: 'owner',
         ownerOnly: true,
     },
@@ -18,7 +18,7 @@ const evalCommand: CommandModule = {
 
         if (!code.trim()) {
             await context.socket.sendMessage(context.fromJid, {
-                text: '❌ Please provide code to evaluate\n\nUsage: `!eval` followed by your code',
+                text: '❌ Please provide code to evaluate\n\nUsage: `.eval` followed by your code',
             });
             return;
         }

@@ -6,7 +6,7 @@ const translateCmd: CommandModule = {
     name: 'translate',
     aliases: ['tr'],
     description: 'Translate text to another language',
-    usage: '!translate <lang> <text>',
+    usage: '.translate <lang> <text>',
     category: 'tools',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -14,7 +14,7 @@ const translateCmd: CommandModule = {
     const text = args.slice(1).join(' ');
     if (!lang || !text) {
       await context.socket.sendMessage(context.fromJid, {
-        text: 'Usage: !translate <lang> <text>\nExample: !translate es hello world',
+        text: 'Usage: .translate <lang> <text>\nExample: .translate es hello world',
       });
       return;
     }

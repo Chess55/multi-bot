@@ -95,14 +95,14 @@ const pinterestStickerCommand: CommandModule = {
     name: 'pinsticker',
     aliases: ['pinstiker', 'pintereststicker', 'pintereststiker'],
     description: 'Create sticker from Pinterest URL or search keyword',
-    usage: '!pinsticker <url/keyword> [pack|author] [-full|-cropped|-default] [-i number] [--pack name] [--author name]',
+    usage: '.pinsticker <url/keyword> [pack|author] [-full|-cropped|-default] [-i number] [--pack name] [--author name]',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
     const parsed = parseArgs(args);
     if (!parsed) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please provide a Pinterest URL or keyword.\nUsage: !pinsticker <url/keyword> [-full|-cropped|-default] [-i number]',
+        text: '❌ Please provide a Pinterest URL or keyword.\nUsage: .pinsticker <url/keyword> [-full|-cropped|-default] [-i number]',
       });
       return;
     }

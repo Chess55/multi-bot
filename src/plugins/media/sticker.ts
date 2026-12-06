@@ -72,7 +72,7 @@ const stickerCommand: CommandModule = {
     name: 'sticker',
     aliases: ['s', 'stiker', 'stick'],
     description: 'Convert image or video (max 5s) to sticker with custom name',
-    usage: '!sticker [pack-name|author-name] [-type] (reply to an image/video)\nTypes: -default, -cropped, -full',
+    usage: '.sticker [pack-name|author-name] [-type] (reply to an image/video)\nTypes: -default, -cropped, -full',
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
@@ -86,7 +86,7 @@ const stickerCommand: CommandModule = {
 
     if (!isImage && !isQuotedImage && !isVideo && !isQuotedVideo) {
       await context.socket.sendMessage(context.fromJid, {
-        text: '❌ Please reply to an image/video or send an image/video with the command.\nUsage: !sticker [pack-name|author-name]',
+        text: '❌ Please reply to an image/video or send an image/video with the command.\nUsage: .sticker [pack-name|author-name]',
       });
       return;
     }
@@ -188,7 +188,7 @@ const stickerCommand: CommandModule = {
       }
 
       // Parse custom sticker name from args
-      // Format: !sticker pack-name|author-name -type
+      // Format: .sticker pack-name|author-name -type
       let packName = 'Bot-Baileys';
       let authorName = 'AI Bot';
       let stickerType = mediaType === 'video' ? StickerTypes.FULL : StickerTypes.CROPPED;

@@ -5,7 +5,7 @@ const testOwnerCommand: CommandModule = {
         name: 'test_owner',
         aliases: ['to'],
         description: 'Test owner command',
-        usage: '!test_owner',
+        usage: '.test_owner',
         category: 'owner',
         ownerOnly: true,
     },

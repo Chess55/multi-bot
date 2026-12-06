@@ -4,7 +4,7 @@ const quoteCmd: CommandModule = {
   config: {
     name: 'quote',
     description: 'Random quote',
-    usage: '!quote',
+    usage: '.quote',
     category: 'tools',
   },
   handler: async function (context, _args: string[]): Promise<void> {

@@ -44,7 +44,7 @@ const statusCommand: CommandModule = {
     name: 'status',
     aliases: ['s'],
     description: 'Check bot status',
-    usage: '!status',
+    usage: '.status',
     category: 'general',
   },
   handler: async function (context, args: string[]): Promise<void> {

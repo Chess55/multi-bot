@@ -4,7 +4,7 @@ const welcomeCmd: CommandModule = {
   config: {
     name: 'welcome',
     description: 'Toggle welcome messages (owner only)',
-    usage: '!welcome',
+    usage: '.welcome',
     category: 'group',
     ownerOnly: true,
     groupOnly: true,
