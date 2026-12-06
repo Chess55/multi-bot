@@ -174,9 +174,12 @@ export class SessionManager {
       // the old web-class identity. Existing registered sessions are left on
       // their current identity because the platform is fixed at pairing.
       browser,
-      // davexbaileys' requestPlaceholderResend dereferences this cache
-      // unconditionally, so without it `.vv` throws
-      // "Cannot read properties of undefined (reading 'get')".
+      // davexbaileys' requestPlaceholderResend dereferences a
+      // `placeholderResendCache` that the fork never forwards to its receive
+      // socket, so it throws "Cannot read properties of undefined (reading
+      // 'get')". Passing one here is harmless and future-proof; the actual
+      // recovery lives in viewOnce.ts, which falls back to the direct
+      // peer-data request when the built-in helper fails.
       placeholderResendCache: new NodeCache({
         stdTTL: 24 * 60 * 60,
         useClones: false,
