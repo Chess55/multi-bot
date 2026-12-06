@@ -1,5 +1,5 @@
 import type { CommandModule } from '../../types/index.js';
-import { downloadMediaMessage, downloadContentFromMessage } from '@whiskeysockets/baileys';
+import { downloadMediaMessage, downloadContentFromMessage, proto } from '@whiskeysockets/baileys';
 import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 import fs from 'fs';
 import path from 'path';
@@ -520,21 +520,49 @@ async function requestMessageResend(
 ): Promise<WAMessage | null> {
   if (!messageId) return null;
 
+  const key = {
+    remoteJid: chatId,
+    id: messageId,
+    fromMe: false,
+    ...(participant ? { participant } : {}),
+  };
+  const pdoMessage = {
+    placeholderMessageResendRequest: [{ messageKey: key }],
+    peerDataOperationRequestType:
+      proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND,
+  };
+
   const requester = (socket as any).requestPlaceholderResend;
-  if (typeof requester !== 'function') return null;
+  const pdoSender = (socket as any).sendPeerDataOperationMessage;
+  if (typeof requester !== 'function' && typeof pdoSender !== 'function') {
+    return null;
+  }
 
   const waiting = waitForMediaById(socket, messageId, 12_000);
   try {
-    await requester.call(socket, {
-      remoteJid: chatId,
-      id: messageId,
-      fromMe: false,
-      ...(participant ? { participant } : {}),
-    });
+    if (typeof requester === 'function') {
+      await requester.call(socket, key);
+    } else {
+      await pdoSender.call(socket, pdoMessage);
+    }
   } catch (err) {
+    // davexbaileys' requestPlaceholderResend destructures `placeholderResendCache`
+    // from a socket object that never carries it, so it throws
+    // "Cannot read properties of undefined (reading 'get')" before sending.
+    // Fall back to the underlying peer-data request, which is exposed directly.
     log.warn(
-      `[ViewOnce] Placeholder resend request failed: ${(err as Error)?.message || err}`,
+      `[ViewOnce] Built-in resend request failed: ${(err as Error)?.message || err}`,
     );
+    if (typeof pdoSender === 'function') {
+      try {
+        await pdoSender.call(socket, pdoMessage);
+        log.info('[ViewOnce] Sent placeholder resend via direct peer-data request');
+      } catch (fallbackErr) {
+        log.warn(
+          `[ViewOnce] Placeholder resend request failed: ${(fallbackErr as Error)?.message || fallbackErr}`,
+        );
+      }
+    }
   }
 
   return waiting;
