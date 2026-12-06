@@ -149,13 +149,15 @@ pnpm dev:new -- --session=staging --only
 - `!vv` / `!viewonce` - Save a view-once photo/video (reply to it)
 - `!autovv [on|off]` - Automatically save and re-send incoming view-once media
 
-> **View-once:** WhatsApp only fans view-once media out to Android companions,
-> so new pairings use the Android identity through the `davexbaileys` fork (the
-> same library adevosxbot uses). Sessions paired earlier as web-class still get
-> only an empty stub — re-pair them with `--force-clear` to switch. Set
-> `WA_BROWSER=windows` to opt out. `.vv` also asks the phone to resend and reuses
-> the sender copy when WhatsApp delivers one. Experimental: some Business
-> accounts reject Android pairing.
+> **View-once:** WhatsApp only fans view-once media out to Android companions.
+> This bot therefore announces itself as an Android companion on **every
+> connection** (the platform is derived from the browser tuple at login, not
+> just while pairing), using the `davexbaileys` fork — the same library
+> adevosxbot uses. Confirmed working on an Android-paired session; sessions
+> paired as web/iPhone still receive only an empty stub, so re-pair them with
+> `--force-clear`. Set `WA_BROWSER=windows` to opt out. `.vv` also asks the
+> phone to resend and reuses the sender copy when WhatsApp delivers one.
+> Experimental: some Business accounts reject Android pairing.
 - `!gdlsticker <url/query> [pack|author] [-full|-cropped|-default] [-i nomor]` - Create sticker from gallery-dl supported URL or a plain keyword like `kucing`
 
 AI mode can also create stickers from gallery/image URLs or keywords through the `gallery_dl_sticker` tool when the user asks naturally, for example: `jadiin stiker kucing` or `jadiin stiker dari <url>`.

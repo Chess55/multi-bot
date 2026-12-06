@@ -92,18 +92,14 @@ function getWaVersion(): Promise<[number, number, number]> {
   return versionPromise;
 }
 
-function pickBrowser(creds: any): [string, string, string] {
+function pickBrowser(): [string, string, string] {
   const setting = (process.env.WA_BROWSER || '').toLowerCase();
   if (setting === 'windows' || setting === 'web') return Browsers.windows('Chrome');
-  if (setting === 'android') return Browsers.android('Chrome');
 
-  // WhatsApp derives the announced platform from `browser[1]` on *every*
-  // connect, not only while pairing. An Android-paired session that
-  // reconnects as Windows/Chrome is announced as WEB, which is the class that
-  // no longer receives view-once media. So: keep whatever identity the session
-  // paired with, and default brand-new pairings to Android.
-  const pairedAsAndroid = String(creds?.platform || '').toLowerCase() === 'android';
-  if (creds?.me?.id && !pairedAsAndroid) return Browsers.windows('Chrome');
+  // Android is the only companion class WhatsApp still fans view-once media
+  // out to, and the announced platform is derived from `browser[1]` on *every*
+  // connect — not just while pairing. So every session connects as Android
+  // unless explicitly overridden. Set WA_BROWSER=windows to opt out.
   return Browsers.android('Chrome');
 }
 
@@ -165,10 +161,10 @@ export class SessionManager {
 
     const version = await getWaVersion();
     const creds = state.creds as any;
-    const browser = pickBrowser(creds);
+    const browser = pickBrowser();
     const identity = creds?.me?.id
       ? `existing session, paired as ${creds?.platform || 'unknown'}`
-      : 'new pairing → Android companion';
+      : 'new pairing';
     log.info(
       `🪪 [SessionManager] ${sessionId}: browser=${browser.join('/')} (${identity})`,
     );
