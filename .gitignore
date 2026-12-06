@@ -49,3 +49,6 @@ instagram.txt
 temp
 .roo# Runtime cache
 data/wa-version.json
+
+# Downloaded view-once media
+view_once_media/
