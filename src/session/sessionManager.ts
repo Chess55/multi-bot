@@ -105,6 +105,12 @@ export class SessionManager {
 
     const { version, isLatest } = await fetchLatestBaileysVersion();
     log.info(`📡 [SessionManager] Using WA Web version ${version.join('.')} (latest: ${isLatest})`);
+    const paired = !!(state.creds as any)?.me?.id;
+    const browser = pickBrowser(paired);
+    log.info(
+      `🪪 [SessionManager] ${sessionId}: browser=${browser.join('/')} (${paired ? 'existing session' : 'new pairing → Android companion'})`,
+    );
+
     const socket = makeWASocket({
       version,
       auth: state,
@@ -113,8 +119,15 @@ export class SessionManager {
       // (via davexbaileys) pairs as Android for exactly this reason, so new
       // pairings default to Android here too. Set WA_BROWSER=windows to keep
       // the old web-class identity. Existing registered sessions are left on
-      // their current identity because the browser only matters at pairing.
-      browser: pickBrowser(!!(state.creds as any)?.me?.id),
+      // their current identity because the platform is fixed at pairing.
+      browser,
+      // davexbaileys' requestPlaceholderResend dereferences this cache
+      // unconditionally, so without it `.vv` throws
+      // "Cannot read properties of undefined (reading 'get')".
+      placeholderResendCache: new NodeCache({
+        stdTTL: 24 * 60 * 60,
+        useClones: false,
+      }),
       generateHighQualityLinkPreview: true,
       cachedGroupMetadata: async (jid) => this.groupCache.get(jid),
       getMessage: async (key) => {
