@@ -148,6 +148,8 @@ pnpm dev:new -- --session=staging --only
 - `!sticker` - Convert image/video to sticker (reply to media)
 - `!vv` / `!viewonce` - Save a view-once photo/video (reply to it)
 - `!autovv [on|off]` - Automatically save and re-send incoming view-once media
+- `!antidelete [on|off]` - Recover messages that were deleted for everyone
+- `!deleted [count]` - List recently recovered deleted messages
 
 > **View-once:** WhatsApp only fans view-once media out to Android companions.
 > This bot therefore announces itself as an Android companion on **every
@@ -159,6 +161,16 @@ pnpm dev:new -- --session=staging --only
 > phone to resend and reuses the sender copy when WhatsApp delivers one.
 > Experimental: some Business accounts reject Android pairing.
 - `!gdlsticker <url/query> [pack|author] [-full|-cropped|-default] [-i nomor]` - Create sticker from gallery-dl supported URL or a plain keyword like `kucing`
+
+> **Anti-delete:** while the bot is connected it keeps the last 24 hours of
+> messages in memory (metadata + text, not the media itself). When someone
+> deletes a message for everyone, the bot saves the content to
+> `data/deleted-messages.json` (and any media to `deleted_media/`) and sends a
+> report — sender, chat, original timestamp, and the deleted text or media —
+> to the bot account's own **Message yourself** chat. Only messages the bot
+> actually received can be recovered; deletions that happen while it is
+> offline, or more than 24 hours after the message was sent, cannot. Turn it
+> off per account with `.antidelete off`; `.deleted` lists what was saved.
 
 AI mode can also create stickers from gallery/image URLs or keywords through the `gallery_dl_sticker` tool when the user asks naturally, for example: `jadiin stiker kucing` or `jadiin stiker dari <url>`.
 

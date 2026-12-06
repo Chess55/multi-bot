@@ -1,4 +1,4 @@
-import { proto, WAMessage, WAMessageUpdate, WASocket, normalizeMessageContent, jidNormalizedUser } from '@whiskeysockets/baileys';
+import { proto, WAMessage, WAMessageStubType, WAMessageUpdate, WASocket, downloadMediaMessage, normalizeMessageContent, jidNormalizedUser } from '@whiskeysockets/baileys';
 import type { BaileysEventMap } from '@whiskeysockets/baileys';
 import { getStatusSettings } from '../services/statusSettings.js';
 import PluginManager from '../plugins/pluginManager.js';
@@ -17,6 +17,15 @@ import { log } from '../utils/logger.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
 import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
+import { cacheMessage, getCachedMessage } from '../services/messageCache.js';
+import { isAntiDeleteEnabled } from '../services/antiDeleteSettings.js';
+import {
+  saveDeletedMessage,
+  saveDeletedMedia,
+  formatDeletedReport,
+  typeLabel,
+  type DeletedMessageRecord,
+} from '../services/deletedMessages.js';
 
 moment.locale('jv');
 
@@ -38,6 +47,53 @@ const color = (text: string, colorName: string): string => {
 
 type MessageType = keyof WAMessage['message'];
 
+type MediaKind = 'image' | 'video' | 'audio' | 'sticker' | 'document';
+
+interface MediaInfo {
+  kind: MediaKind;
+  ext: string;
+}
+
+/** Best-effort file extension for a mimetype, falling back to the file name. */
+function extensionForMimetype(mimetype?: string, fileName?: string): string {
+  const fromName = fileName?.includes('.') ? fileName.split('.').pop() : undefined;
+  if (fromName) return fromName.toLowerCase().slice(0, 10);
+
+  const known: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'video/mp4': 'mp4',
+    'video/3gpp': '3gp',
+    'audio/ogg': 'ogg',
+    'audio/mpeg': 'mp3',
+    'audio/mp4': 'm4a',
+    'application/pdf': 'pdf',
+  };
+
+  if (!mimetype) return 'bin';
+  const base = mimetype.split(';')[0].trim();
+  return known[base] || base.split('/').pop() || 'bin';
+}
+
+/** Identify downloadable media on a (normalised) message. */
+function describeMedia(content: any): MediaInfo | undefined {
+  if (!content || typeof content !== 'object') return undefined;
+
+  if (content.imageMessage) return { kind: 'image', ext: 'jpg' };
+  if (content.videoMessage) return { kind: 'video', ext: 'mp4' };
+  if (content.audioMessage) return { kind: 'audio', ext: 'ogg' };
+  if (content.stickerMessage) return { kind: 'sticker', ext: 'webp' };
+  if (content.documentMessage) {
+    return {
+      kind: 'document',
+      ext: extensionForMimetype(content.documentMessage.mimetype, content.documentMessage.fileName),
+    };
+  }
+
+  return undefined;
+}
+
 export type SimplifiedMessage = ReturnType<BotHandler['simplified']>;
 
 export class BotHandler {
@@ -45,6 +101,8 @@ export class BotHandler {
   private sessionId: string;
   private pluginManager: PluginManager;
   private groupCache: NodeCache;
+  /** Guards against reporting the same revoke twice (upsert + messages.update). */
+  private revokeSeen = new NodeCache({ stdTTL: 600, useClones: false });
 
   constructor(socket: WASocket, sessionId: string) {
     log.info(`🤖 [BotHandler] Creating handler for session: ${sessionId}`);
@@ -310,6 +368,27 @@ export class BotHandler {
           continue;
         }
 
+        // "Delete for everyone" arrives as a protocolMessage that only carries
+        // the deleted message id. Handle it before validation so it still works
+        // when the original message would have been filtered out.
+        const normalized = normalizeMessageContent(message.message) as any;
+        const protocol = normalized?.protocolMessage;
+        const protocolType = protocol?.type ?? proto.Message.ProtocolMessage.Type.REVOKE;
+        if (protocol && protocolType === proto.Message.ProtocolMessage.Type.REVOKE && protocol.key?.id) {
+          void this.handleMessageRevoke({
+            chatJid: message.key?.remoteJid || '',
+            messageId: protocol.key.id,
+            actorJid: message.key?.participant || message.key?.remoteJid || undefined,
+            actorFromMe: !!message.key?.fromMe,
+          }).catch((err) =>
+            log.error(`[${this.sessionId}] ❌ Anti-delete failed:`, err as object),
+          );
+          continue;
+        }
+
+        // Remember every real message so a later revoke can still show it.
+        cacheMessage(this.sessionId, message);
+
         log.info(`📩 [${this.sessionId}] Message from=${message.key?.remoteJid}, fromMe=${message.key?.fromMe}, id=${message.key?.id}, hasMessage=${!!message.message}`);
         // Wrap each message in its own try/catch so one bad message never blocks the rest
         try {
@@ -328,6 +407,21 @@ export class BotHandler {
           } catch {
             // Presence update failure is non-critical — swallow it
           }
+        }
+      }
+    });
+
+    // Handle message updates (read receipts, edits, revokes, etc.)
+    this.socket.ev.on('messages.update', async (updates: BaileysEventMap['messages.update']) => {
+      for (const update of updates) {
+        // WhatsApp reports "delete for everyone" as a REVOKE stub whose key
+        // points at the deleted message.
+        if (update.update?.messageStubType !== WAMessageStubType.REVOKE) continue;
+
+        try {
+          await this.handleMessageUpdate(update);
+        } catch (error) {
+          log.error(`[${this.sessionId}] ❌ Error handling message update:`, error as object);
         }
       }
     });
@@ -604,11 +698,172 @@ export class BotHandler {
   }
 
   private async handleMessageUpdate(update: WAMessageUpdate): Promise<void> {
+    if (update.update?.messageStubType !== WAMessageStubType.REVOKE) return;
+
+    const chatJid = update.key?.remoteJid;
+    const messageId = update.key?.id;
+    if (!chatJid || !messageId) return;
+
+    await this.handleMessageRevoke({
+      chatJid,
+      messageId,
+      actorJid: update.key?.participant || update.key?.remoteJid || undefined,
+      actorFromMe: !!update.key?.fromMe,
+    });
+  }
+
+  /**
+   * Someone deleted a message for everyone. Look up the copy we cached when it
+   * first arrived, save it, and send a report to the bot's own chat.
+   */
+  private async handleMessageRevoke(info: {
+    chatJid: string;
+    messageId: string;
+    actorJid?: string;
+    actorFromMe?: boolean;
+  }): Promise<void> {
+    const { chatJid, messageId, actorJid } = info;
+    if (!chatJid || !messageId) return;
+
+    // The revoke is delivered both as an upsert and as a messages.update event.
+    const dedupeKey = `${chatJid}|${messageId}`;
+    if (this.revokeSeen.get(dedupeKey)) return;
+    this.revokeSeen.set(dedupeKey, true);
+
+    const cached = getCachedMessage(this.sessionId, chatJid, messageId);
+
+    if (!isAntiDeleteEnabled(this.sessionId)) {
+      log.info(`🗑️ [${this.sessionId}] Deleted message ${messageId} in ${chatJid} — anti-delete is off`);
+      return;
+    }
+
+    let chatName: string;
+    if (chatJid.endsWith('@g.us')) {
+      chatName = (await this.getGroupName(chatJid).catch(() => null)) || chatJid;
+    } else {
+      chatName = cached?.pushName || chatJid.split('@')[0];
+    }
+
+    const record: DeletedMessageRecord = {
+      sessionId: this.sessionId,
+      chatJid,
+      chatName,
+      messageId,
+      senderJid: cached?.senderJid,
+      senderName: cached?.pushName,
+      deletedByJid: actorJid,
+      type: cached?.type || 'unknown',
+      text: cached?.text,
+      sentAt: cached?.timestamp || 0,
+      deletedAt: Date.now(),
+    };
+
+    // Grab media before WhatsApp expires the URL, then persist it on disk.
+    let mediaBuffer: Buffer | undefined;
+    let media: ReturnType<typeof describeMedia>;
+    if (cached) {
+      media = describeMedia(cached.raw.message);
+      if (media) {
+        try {
+          mediaBuffer = await this.downloadCachedMedia(cached.raw);
+          record.mediaPath = saveDeletedMedia(this.sessionId, messageId, mediaBuffer, media.ext);
+        } catch (err) {
+          log.warn(
+            `[${this.sessionId}] Anti-delete: could not download ${media.kind} for ${messageId}: ${(err as Error)?.message || err}`,
+          );
+          media = undefined;
+        }
+      }
+    }
+
+    saveDeletedMessage(record);
+
+    const target = this.socket.user?.id ? jidNormalizedUser(this.socket.user.id) : undefined;
+    if (!target) {
+      log.warn(`[${this.sessionId}] Anti-delete: no own JID available, report not sent`);
+      return;
+    }
+
+    const report = formatDeletedReport(record);
+
     try {
-      log.debug(`[${this.sessionId}] 📝 Message update received`, update as unknown as object);
-      // Handle message updates (read receipts, edits, etc.)
-    } catch (error) {
-      log.error(`[${this.sessionId}] ❌ Error handling message update:`, error as object);
+      if (mediaBuffer && media) {
+        await this.sendRecoveredMedia(target, media, mediaBuffer, report, cached?.raw.message);
+      } else {
+        await this.socket.sendMessage(target, { text: report });
+      }
+
+      log.info(
+        `🗑️ [${this.sessionId}] Recovered deletion in ${chatName}: ` +
+          `type=${typeLabel(record.type)} sender=${record.senderName || record.senderJid || 'unknown'} ` +
+          `cached=${!!cached} media=${!!mediaBuffer} id=${messageId}`,
+      );
+    } catch (err) {
+      log.error(`[${this.sessionId}] ❌ Anti-delete could not send report:`, err as object);
+    }
+  }
+
+  /** Download a message's media with a timeout and a re-upload request. */
+  private async downloadCachedMedia(message: WAMessage): Promise<Buffer> {
+    const extra: any = {};
+    if (typeof (this.socket as any).updateMediaMessage === 'function') {
+      // Ask WhatsApp to re-upload expired media instead of failing outright.
+      extra.reuploadRequest = (msg: WAMessage) => (this.socket as any).updateMediaMessage(msg);
+    }
+
+    return (await downloadMediaMessage(
+      message,
+      'buffer',
+      { options: { signal: AbortSignal.timeout(20_000) } } as any,
+      extra,
+    )) as Buffer;
+  }
+
+  /** Re-send the recovered media (with the report as caption) to the owner. */
+  private async sendRecoveredMedia(
+    target: string,
+    media: NonNullable<ReturnType<typeof describeMedia>>,
+    buffer: Buffer,
+    caption: string,
+    content: any,
+  ): Promise<void> {
+    const shortCaption = caption.length > 1000 ? `${caption.slice(0, 997)}…` : caption;
+
+    switch (media.kind) {
+      case 'image':
+        await this.socket.sendMessage(target, {
+          image: buffer,
+          caption: shortCaption,
+          mimetype: content?.imageMessage?.mimetype,
+        });
+        return;
+      case 'video':
+        await this.socket.sendMessage(target, {
+          video: buffer,
+          caption: shortCaption,
+          mimetype: content?.videoMessage?.mimetype,
+        });
+        return;
+      case 'audio':
+        await this.socket.sendMessage(target, {
+          audio: buffer,
+          mimetype: content?.audioMessage?.mimetype,
+          ptt: false,
+        });
+        return;
+      case 'sticker':
+        // Stickers cannot carry a caption, so the report follows separately.
+        await this.socket.sendMessage(target, { sticker: buffer });
+        await this.socket.sendMessage(target, { text: caption });
+        return;
+      case 'document':
+        await this.socket.sendMessage(target, {
+          document: buffer,
+          fileName: content?.documentMessage?.fileName || `deleted.${media.ext}`,
+          mimetype: content?.documentMessage?.mimetype,
+          caption: shortCaption,
+        });
+        return;
     }
   }
 

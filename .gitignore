@@ -52,3 +52,8 @@ data/wa-version.json
 
 # Downloaded view-once media
 view_once_media/
+
+# Recovered deleted messages (contains personal chat content)
+data/deleted-messages.json
+data/anti-delete-settings.json
+deleted_media/
