@@ -41,6 +41,9 @@ FROM node:24-bookworm-slim AS runtime
 
 WORKDIR /app
 
+# Persistent data lives here (Railway mounts the volume at /app/data).
+RUN mkdir -p /app/data
+
 # Install only runtime dependencies (no build tools)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
@@ -65,11 +68,11 @@ COPY --from=builder /app/prisma ./prisma
 
 ENV NODE_ENV=production
 
-# 🔥 Auto-skip the 'dev' session when loading from DB.
-# Override at runtime with -e EXCLUDE_SESSIONS="" or -e INCLUDE_SESSIONS="prod,staging"
-# ENV EXCLUDE_SESSIONS=dev
-# ENV EXCLUDE_SESSIONS=default
-ENV INCLUDE_SESSIONS=default
+# Session filters come from the platform environment (see README). Do not bake
+# them in: a hardcoded INCLUDE_SESSIONS would hide every session except that name.
+#   INCLUDE_SESSIONS="guest_aaa,guest_bbb"   only these
+#   EXCLUDE_SESSIONS="dev"                   all but these
+# Leave both unset to load every session stored in the database.
 
 # ─── Instagram Cookies (yt-dlp) ──────────────────────────────────────
 # Di Coolify / Docker, mount cookies.txt sebagai file mount:

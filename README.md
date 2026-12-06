@@ -102,12 +102,15 @@ on startup. Useful for production Docker where you don't want the `dev`
 session to be running.
 
 ```env
-# Skip these session ids (comma-separated). Default in Docker image: dev
+# Skip these session ids (comma-separated)
 EXCLUDE_SESSIONS=dev
 
 # Or only load these session ids (overrides EXCLUDE_SESSIONS)
-INCLUDE_SESSIONS=
+INCLUDE_SESSIONS=guest_0e7068f5a47ae192,guest_e530143ebb939b26
 ```
+
+Leave both unset to load every session stored in the database. Nothing is
+filtered by default — the Docker image no longer bakes in a value.
 
 The `pnpm dev:dev` / `start:dev` scripts (with `--only`) bypass this
 filter and run a single session in isolation — use those for local
@@ -261,6 +264,37 @@ pnpm type-check
 ```bash
 pnpm prisma:studio
 ```
+
+## Deploying to Railway
+
+The repo ships a `Dockerfile` and `railway.json`, so Railway builds the
+container as-is.
+
+1. **New project → Deploy from GitHub repo** (`Maxorleans55/multi-bot`).
+2. **Variables** — at minimum:
+   ```env
+   DATABASE_URL=<your MongoDB Atlas connection string>
+   OWNER_NUMBERS=234...@s.whatsapp.net
+   PREFIXES=!,.,#,/
+   # AI provider, as needed (AI_PROVIDER + the matching *_API_KEY / *_MODEL)
+   ```
+   Do **not** set `INCLUDE_SESSIONS` unless you want to load only some
+   sessions. Leaving it unset loads every session in the database.
+3. **Volume** — add one mounted at `/app/data`. That single volume keeps
+   `deleted-messages.json`, the settings files, `data/media/` (recovered
+   media) and `data/view-once-media/`.
+4. **Replicas: 1.** Several replicas would open several WhatsApp sockets with
+   the same credentials and fight over the connection.
+5. **Stop the local bot before the first deploy.** Two processes using the
+   same paired session will conflict (stream error 440) and one gets logged
+   out. The Railway instance takes over the existing sessions because it uses
+   the same `DATABASE_URL` — no re-pairing needed.
+6. First deploy runs `prisma db push` automatically (`preDeployCommand`);
+   the app itself listens on `$PORT` and passes the `/` health check.
+
+To pair a new session on the server, open the dashboard, create a session, and
+scan the QR URL it returns. `WA_BROWSER` needs no value — Android is the
+default.
 
 ## Technology Stack
 

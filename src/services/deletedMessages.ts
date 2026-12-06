@@ -28,7 +28,7 @@ export interface DeletedMessageRecord {
 
 const dataDir = join(process.cwd(), 'data');
 const file = join(dataDir, 'deleted-messages.json');
-const mediaDir = join(process.cwd(), 'deleted_media');
+const mediaDir = join(dataDir, 'media');
 
 /** Keep the newest N records across all sessions. */
 const MAX_RECORDS = 500;

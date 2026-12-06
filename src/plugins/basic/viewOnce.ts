@@ -3,13 +3,12 @@ import { downloadMediaMessage, downloadContentFromMessage, proto } from '@whiske
 import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import { log } from '../../utils/logger.js';
 import { isAutoViewOnceEnabled } from '../../services/viewOnceSettings.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const VIEW_ONCE_DIR = path.join(__dirname, '../../../view_once_media');
+// Keep captured media under data/ so a single persistent volume covers
+// settings, recovered messages, and media (Railway mounts one volume).
+const VIEW_ONCE_DIR = path.join(process.cwd(), 'data', 'view-once-media');
 
 if (!fs.existsSync(VIEW_ONCE_DIR)) {
   fs.mkdirSync(VIEW_ONCE_DIR, { recursive: true });
