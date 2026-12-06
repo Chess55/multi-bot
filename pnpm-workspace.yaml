@@ -19,3 +19,6 @@ minimumReleaseAgeExclude:
 # process break each other (ERR_DLOPEN_FAILED / VipsInterpretation errors).
 overrides:
   sharp: 0.35.3
+
+# davexbaileys pulls libsignal from a git URL; allow that exotic subdependency.
+blockExoticSubdeps: false

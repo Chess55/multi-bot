@@ -232,6 +232,77 @@ function getViewOnceByChat(sessionId: string, chatId: string): StoredViewOnce | 
   return stored;
 }
 
+interface SenderCopy {
+  chatId: string;
+  sender: string;
+  mediaType: MediaType;
+  message: WAMessage;
+  timestamp: number;
+}
+
+/**
+ * WhatsApp sometimes delivers a plain copy of the same media alongside a
+ * view-once stub (the "sender copy"). Keep a short-lived per-sender cache so a
+ * view-once that arrives without media keys can still be recovered.
+ *
+ * This mirrors the `handleViewOnce` utility in davexbaileys (the Baileys fork
+ * used by adevosxbot).
+ */
+const senderCopies = new Map<string, SenderCopy[]>();
+const SENDER_COPY_WINDOW_MS = 5 * 60 * 1000;
+const MAX_SENDER_COPIES = 8;
+
+function senderOf(msg: WAMessage): string {
+  const raw = msg.key?.participant || msg.key?.remoteJid || '';
+  return raw.split(':')[0];
+}
+
+/** Remember recent plain (non view-once) media from each sender. */
+function rememberPlainMedia(sessionId: string, msg: WAMessage): void {
+  const chatId = msg.key?.remoteJid;
+  if (!chatId || !msg.message) return;
+  if (getViewOnceMedia(msg.message, true)) return;
+
+  const media = getMediaNode(msg.message);
+  if (!media || !media.node?.mediaKey) return;
+  if (!media.node.url && !media.node.directPath) return;
+
+  const sender = senderOf(msg);
+  if (!sender) return;
+
+  const key = `${sessionId}|${sender}`;
+  const cutoff = Date.now() - SENDER_COPY_WINDOW_MS;
+  const list = (senderCopies.get(key) || []).filter((c) => c.timestamp >= cutoff);
+  list.push({
+    chatId,
+    sender,
+    mediaType: media.mediaType,
+    message: msg,
+    timestamp: Date.now(),
+  });
+  senderCopies.set(key, list.slice(-MAX_SENDER_COPIES));
+}
+
+/** Newest plain copy of the same media type from the same sender in this chat. */
+function findSenderCopy(
+  sessionId: string,
+  chatId: string,
+  sender: string,
+  mediaType: MediaType,
+): SenderCopy | null {
+  if (!sender) return null;
+  const cutoff = Date.now() - SENDER_COPY_WINDOW_MS;
+  const matches = (senderCopies.get(`${sessionId}|${sender}`) || [])
+    .filter(
+      (c) =>
+        c.timestamp >= cutoff &&
+        c.chatId === chatId &&
+        c.mediaType === mediaType,
+    )
+    .sort((a, b) => b.timestamp - a.timestamp);
+  return matches[0] || null;
+}
+
 /**
  * Look for a view-once file saved on a previous run. Filenames are
  * `<session>_<messageId>.<ext>` so a restart can still recover by stanza id.
@@ -404,11 +475,11 @@ export function isViewOncePlaceholder(msg: WAMessage): boolean {
   return Array.isArray(params) && params.includes('view_once_unavailable');
 }
 
-/** True when a message carries enough data to attempt a media download. */
+/** True when a message carries a media key (enough to request a re-upload). */
 function hasDownloadableMedia(message?: WAMessage): boolean {
   if (!message) return false;
   const media = getMediaNode(message.message);
-  return !!(media?.node?.mediaKey && (media.node.url || media.node.directPath));
+  return !!media?.node?.mediaKey;
 }
 
 /** Wait for a specific message id to arrive with real media (e.g. after a resend). */
@@ -552,6 +623,22 @@ const vvCmd: CommandModule = {
       }
     }
 
+    // 5. Still nothing: fall back to the plain copy the sender's device sent
+    //    alongside the view-once stub (davexbaileys `handleViewOnce` behaviour).
+    const quotedSender = (
+      contextInfo?.participant ||
+      (sourceChatId.endsWith('@g.us') ? '' : sourceChatId)
+    ).split(':')[0];
+    const senderCopy =
+      findSenderCopy(sessionId, sourceChatId, quotedSender, 'image') ||
+      findSenderCopy(sessionId, sourceChatId, quotedSender, 'video');
+    if (senderCopy) {
+      candidates.push({
+        message: senderCopy.message,
+        mediaType: senderCopy.mediaType,
+      });
+    }
+
     if (candidates.length === 0) {
       await context.socket.sendMessage(chatId, {
         text:
@@ -624,6 +711,10 @@ export async function handleViewOnce(
     const chatId = msg.key?.remoteJid;
     if (!chatId || !msg.message) return;
 
+    // Keep plain media around: a view-once stub may only be recoverable from
+    // the sender copy WhatsApp delivered next to it.
+    rememberPlainMedia(sessionId, msg);
+
     // Only capture media that is actually flagged as view-once.
     const media = getViewOnceMedia(msg.message, true);
     if (!media) return;
@@ -656,6 +747,24 @@ export async function handleViewOnce(
       log.warn(
         `[ViewOnce] [${sessionId}] Could not download view-once media on arrival: ${(err as Error)?.message || err} (${describeMedia(mediaMessage)})`,
       );
+    }
+
+    // Recovery path: reuse the plain copy the sender's device also delivered.
+    if (!buffer) {
+      const copy = findSenderCopy(sessionId, chatId, senderOf(msg), media.mediaType);
+      if (copy) {
+        try {
+          buffer = await downloadBuffer(socket, copy.message);
+          filepath = writeToDisk(sessionId, messageId, buffer, media.mediaType);
+          log.info(
+            `[ViewOnce] [${sessionId}] Recovered view-once ${media.mediaType} from sender copy (${chatId.split('@')[0]})`,
+          );
+        } catch (err) {
+          log.warn(
+            `[ViewOnce] [${sessionId}] Sender copy download failed: ${(err as Error)?.message || err}`,
+          );
+        }
+      }
     }
 
     const stored = storeViewOnce(

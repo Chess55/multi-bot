@@ -1,6 +1,6 @@
 import type { CommandModule } from '../../types/index.js';
 import type { SimplifiedMessage } from '../../bot/botHandler.js';
-import type { WAMessage, WASocket, Sticker as PackSticker } from '@whiskeysockets/baileys';
+import type { BaileysEventMap, WAMessage, WASocket, Sticker as PackSticker } from '@whiskeysockets/baileys';
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { Sticker, StickerTypes } from 'wa-sticker-formatter';
 import { deflateSync } from 'zlib';
@@ -84,7 +84,7 @@ function registerUpsertListener(socket: WASocket, sessionId: string): void {
   if (listenerRegisteredSockets.has(socket)) return;
   listenerRegisteredSockets.add(socket);
 
-  socket.ev.on('messages.upsert', ({ messages, type }) => {
+  socket.ev.on('messages.upsert', ({ messages, type }: BaileysEventMap['messages.upsert']) => {
     if (type !== 'notify') return;
     for (const msg of messages) {
       const jid = msg.key?.remoteJid;

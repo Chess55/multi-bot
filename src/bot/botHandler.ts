@@ -1,4 +1,5 @@
 import { proto, WAMessage, WAMessageUpdate, WASocket, normalizeMessageContent, jidNormalizedUser } from '@whiskeysockets/baileys';
+import type { BaileysEventMap } from '@whiskeysockets/baileys';
 import { getStatusSettings } from '../services/statusSettings.js';
 import PluginManager from '../plugins/pluginManager.js';
 import { detectSocialMediaLink, downloadFromSocialMedia } from './autoDownload.js';
@@ -292,7 +293,7 @@ export class BotHandler {
     log.info(`🔌 [BotHandler] Setting up event handlers for session: ${this.sessionId}`);
 
     // Handle messages
-    this.socket.ev.on('messages.upsert', async ({ messages, type }) => {
+    this.socket.ev.on('messages.upsert', async ({ messages, type }: BaileysEventMap['messages.upsert']) => {
       log.info(`📩 [${this.sessionId}] messages.upsert fired: type=${type}, count=${messages.length}`);
       if (type !== 'notify' && type !== 'append') return;
 
@@ -332,7 +333,7 @@ export class BotHandler {
     });
 
     // Handle group events
-    this.socket.ev.on('group-participants.update', async (event) => {
+    this.socket.ev.on('group-participants.update', async (event: BaileysEventMap['group-participants.update']) => {
       try {
         log.info(`👥 [BotHandler] group-participants.update event triggered`);
         await this.handleGroupEvent(event);
@@ -342,7 +343,7 @@ export class BotHandler {
     });
 
     // Connection update logging
-    this.socket.ev.on('connection.update', (update) => {
+    this.socket.ev.on('connection.update', (update: BaileysEventMap['connection.update']) => {
       log.debug(`[${this.sessionId}] 🔗 connection.update: ${Object.keys(update).join(', ')}`);
     });
 
@@ -352,7 +353,7 @@ export class BotHandler {
     });
 
     // Handle call events gracefully (avoid crash on calls)
-    this.socket.ev.on('call', async (calls) => {
+    this.socket.ev.on('call', async (calls: BaileysEventMap['call']) => {
       try {
         for (const call of calls) {
           log.info(`[${this.sessionId}] 📞 Call from ${call.from}: ${call.status}`);

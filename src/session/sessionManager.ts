@@ -29,6 +29,24 @@ export interface PairingRequest {
 export type SessionCallback = (socket: WASocket, sessionId: string) => void | Promise<void>;
 export type SessionDisconnectCallback = (sessionId: string) => void | Promise<void>;
 
+/**
+ * Pick the companion identity used for the handshake.
+ *
+ * New (unregistered) sessions default to the Android companion because WhatsApp
+ * only fans view-once media out to Android companions — this is the same
+ * approach adevosxbot takes through davexbaileys. Already-registered sessions
+ * keep the web identity unless WA_BROWSER explicitly overrides it, since the
+ * browser tuple only matters while pairing.
+ */
+function pickBrowser(registered: boolean): [string, string, string] {
+  const setting = (process.env.WA_BROWSER || '').toLowerCase();
+  const useAndroid =
+    setting === 'android' ||
+    (setting !== 'windows' && setting !== 'web' && !registered);
+
+  return useAndroid ? Browsers.android('Chrome') : Browsers.windows('Chrome');
+}
+
 export class SessionManager {
   private sessions: Map<string, WASocket> = new Map();
   private connectedSessions: Set<string> = new Set();
@@ -91,13 +109,12 @@ export class SessionManager {
       version,
       auth: state,
       logger: this.logger,
-      // View-once media is only fanned out to Android companions, so a session
-      // paired as `android` can receive it. Set WA_BROWSER=android and re-pair
-      // to try it (experimental; may be rejected for Business accounts).
-      browser:
-        process.env.WA_BROWSER === 'android'
-          ? Browsers.android('13')
-          : Browsers.windows('Chrome'),
+      // WhatsApp only fans view-once media out to Android companions. adevosxbot
+      // (via davexbaileys) pairs as Android for exactly this reason, so new
+      // pairings default to Android here too. Set WA_BROWSER=windows to keep
+      // the old web-class identity. Existing registered sessions are left on
+      // their current identity because the browser only matters at pairing.
+      browser: pickBrowser(!!(state.creds as any)?.me?.id),
       generateHighQualityLinkPreview: true,
       cachedGroupMetadata: async (jid) => this.groupCache.get(jid),
       getMessage: async (key) => {
@@ -188,7 +205,7 @@ export class SessionManager {
     socket.ev.on('creds.update', saveCreds);
 
     // Update group metadata cache on group updates
-    socket.ev.on('groups.update', async ([event]) => {
+    socket.ev.on('groups.update', async ([event]: BaileysEventMap['groups.update']) => {
       try {
         if (event.id) {
           const metadata = await socket.groupMetadata(event.id);
@@ -201,7 +218,7 @@ export class SessionManager {
     });
 
     // Update group metadata cache on participant updates
-    socket.ev.on('group-participants.update', async (event) => {
+    socket.ev.on('group-participants.update', async (event: BaileysEventMap['group-participants.update']) => {
       try {
         if (event.id) {
           const metadata = await socket.groupMetadata(event.id);
