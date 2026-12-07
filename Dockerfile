@@ -14,8 +14,10 @@ WORKDIR /app
 
 # Copy only deps first (cache friendly)
 # pnpm-workspace.yaml is required for pnpm 10 allowBuilds config
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts ./
+COPY prisma ./prisma
 
+ENV DATABASE_URL="mongodb://localhost:27017/db"
 RUN pnpm install --frozen-lockfile
 
 # Rebuild native modules for the current Linux platform
