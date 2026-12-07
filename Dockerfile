@@ -13,8 +13,11 @@ RUN corepack enable && corepack prepare pnpm@11.22.0 --activate
 WORKDIR /app
 
 # Copy only deps first (cache friendly)
-# pnpm-workspace.yaml is required for pnpm 10 allowBuilds config
+# pnpm-workspace.yaml is required for pnpm 10 allowBuilds config.
+# prisma/ is needed during install because the root postinstall runs
+# `prisma generate`.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY prisma ./prisma
 
 RUN pnpm install --frozen-lockfile
 
