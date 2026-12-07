@@ -4,6 +4,7 @@ allowBuilds:
   '@stazyu/baileys': true
   '@whiskeysockets/baileys': true
   canvas: true
+  davexbaileys: true
   esbuild: true
   ffmpeg-static: true
   prisma: true
