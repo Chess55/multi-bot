@@ -198,6 +198,13 @@ code {
 .prompt-input input::placeholder { color: var(--faint); }
 
 .hint { font-size: 12.5px; color: var(--dim); margin-bottom: 20px; }
+.biz-check {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; color: var(--text);
+    margin: 2px 0 6px; cursor: pointer;
+}
+.biz-check input { width: 15px; height: 15px; accent-color: var(--accent, #33ff88); cursor: pointer; }
+.biz-check + .hint { margin-bottom: 20px; }
 
 .btn, .btn-back, .btn-copy, .btn-whatsapp, .icon-btn {
     font: inherit;

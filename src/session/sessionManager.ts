@@ -6,6 +6,7 @@ import {
   Browsers,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  proto,
 } from '@whiskeysockets/baileys';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
@@ -19,6 +20,18 @@ import { log } from '../utils/logger.js';
 import { removeStatusSettings } from '../services/statusSettings.js';
 import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
+import { getSessionPlatform, clearSessionPlatform, type LinkPlatform } from '../services/linkPlatform.js';
+
+// Baileys' PlatformType enum has no named entries for the WhatsApp Business
+// companions, but the wire values exist: 1 = smba (Business Android),
+// 2 = smbi (Business iOS). Registering them lets `browser[1]` be 'smba' and
+// still be encoded correctly in deviceProps.platformType.
+(function registerBusinessPlatforms() {
+  const platformType = (proto as any).DeviceProps?.PlatformType;
+  if (!platformType) return;
+  if (platformType.SMBA === undefined) platformType.SMBA = 1;
+  if (platformType.SMBI === undefined) platformType.SMBI = 2;
+})();
 
 export interface SessionConfig {
   sessionId: string;
@@ -93,9 +106,20 @@ function getWaVersion(): Promise<[number, number, number]> {
   return versionPromise;
 }
 
-function pickBrowser(): [string, string, string] {
+function pickBrowser(
+  platform: LinkPlatform | null,
+  pairedPlatform = '',
+): [string, string, string] {
   const setting = (process.env.WA_BROWSER || '').toLowerCase();
   if (setting === 'windows' || setting === 'web') return Browsers.windows('Chrome');
+
+  // WhatsApp Business phones refuse an Android *consumer* companion with
+  // "Use the same app on both devices". The Android Business companion (smba)
+  // is still an Android device, so view-once media keeps working, and it is
+  // what the Business app accepts for linked devices.
+  if (platform === 'business' || pairedPlatform === 'smba') return ['Chrome', 'smba', '13'];
+  // A session already paired as Business iOS must keep announcing that app.
+  if (pairedPlatform === 'smbi') return ['Chrome', 'smbi', '13'];
 
   // Android is the only companion class WhatsApp still fans view-once media
   // out to, and the announced platform is derived from `browser[1]` on *every*
@@ -166,12 +190,14 @@ export class SessionManager {
 
     const version = await getWaVersion();
     const creds = state.creds as any;
-    const browser = pickBrowser();
+    const pairedPlatform = String(creds?.platform || '').toLowerCase();
+    const storedPlatform = getSessionPlatform(sessionId);
+    const browser = pickBrowser(storedPlatform, pairedPlatform);
     const identity = creds?.me?.id
       ? `existing session, paired as ${creds?.platform || 'unknown'}`
       : 'new pairing';
     log.info(
-      `🪪 [SessionManager] ${sessionId}: browser=${browser.join('/')} (${identity})`,
+      `🪪 [SessionManager] ${sessionId}: browser=${browser.join('/')} (${identity})`
     );
 
     const socket = makeWASocket({
@@ -525,6 +551,7 @@ export class SessionManager {
     await prisma.waAuthState.deleteMany({ where: { sessionId } }).catch(() => {});
     await prisma.waSession.deleteMany({ where: { sessionId } }).catch(() => {});
     removeStatusSettings(sessionId);
+    clearSessionPlatform(sessionId);
     await this.triggerDisconnectCallbacks(sessionId);
     this.reconnectAttempts.delete(sessionId);
   }

@@ -59,3 +59,4 @@ data/anti-delete-settings.json
 deleted_media/
 data/media/
 data/view-once-media/
+data/session-platforms.json

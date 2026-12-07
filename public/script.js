@@ -258,12 +258,14 @@ async function startLink(mode) {
 
     setBusy(true);
     try {
+        const business = document.getElementById('isBusiness')?.checked === true;
         const res = await fetch('/api/link', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             // Send the unfinished attempt (if any) so the server removes it.
             body: JSON.stringify({
                 ...(mode === 'code' ? { phoneNumber: phone } : {}),
+                business,
                 previousSessionId: currentSession || readLastAttempt(),
             }),
         });

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import QRCode from 'qrcode';
 import sessionManager from './session/sessionManager.js';
 import { createSession, getAllSessions } from './session/sessionHelper.js';
+import { setSessionPlatform } from './services/linkPlatform.js';
 import prisma from './database/prisma.js';
 import { log } from './utils/logger.js';
 
@@ -143,6 +144,7 @@ app.get('/api/stats', async (_req, res) => {
 app.post('/api/link', rateLimit('link', 5, 10 * 60 * 1000), async (req, res) => {
   try {
     const raw = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : '';
+    const business = req.body?.business === true || req.body?.business === 'true';
     const phone = raw.replace(/[^0-9]/g, '');
     if (raw && (phone.length < 8 || phone.length > 15)) {
       return res.status(400).json({ error: 'Enter your full number with country code, e.g. 233501234567' });
@@ -165,10 +167,11 @@ app.post('/api/link', rateLimit('link', 5, 10 * 60 * 1000), async (req, res) => 
     }
 
     const sessionId = GUEST_PREFIX + crypto.randomBytes(8).toString('hex');
+    setSessionPlatform(sessionId, business ? 'business' : 'android');
     await createSession(sessionId, true);
     scheduleLinkTimeout(sessionId);
     if (phone) attemptPhone.set(sessionId, phone);
-    log.info(`🔗 [Web] New link attempt ${sessionId}${phone ? ' (pairing code)' : ' (QR)'}`);
+    log.info(`🔗 [Web] New link attempt ${sessionId} (${business ? 'Android Business' : 'Android'}${phone ? ', pairing code' : ', QR'})`);
 
     if (phone) {
       const code = await sessionManager.requestPairingCode(sessionId, phone);
