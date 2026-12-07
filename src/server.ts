@@ -21,9 +21,10 @@ const MAX_GUEST_SESSIONS = Number(process.env.MAX_GUEST_SESSIONS || 20);
 // A guest has this long to finish linking before the attempt is thrown away.
 const LINK_TIMEOUT_MS = 3 * 60 * 1000;
 
-// Behind the Cloudflare tunnel every request arrives from localhost; trust it
-// so req.ip is the visitor's real address (used for rate limiting).
-app.set('trust proxy', 'loopback');
+// Behind a proxy, trust it so req.ip is the visitor's real address (used for
+// rate limiting). On Railway that is its edge proxy (one hop); locally it is
+// the tunnel on localhost.
+app.set('trust proxy', process.env.RAILWAY_ENVIRONMENT ? 1 : 'loopback');
 app.use(express.json({ limit: '10kb' }));
 const publicDir = path.join(__dirname, '../public');
 app.use(express.static(publicDir));
@@ -41,6 +42,20 @@ const isGuestId = (id: string) => /^guest_[a-f0-9]{16}$/.test(id);
 // briefly missing from the session list; this keeps polling from saying
 // "expired" during that moment.)
 const linkAttempts = new Set<string>();
+// Phone number each pairing-code attempt was started for.
+const attemptPhone = new Map<string, string>();
+
+/**
+ * Remove a link attempt that was never completed. Only removes sessions that
+ * are not connected, so a linked account is never touched.
+ */
+async function dropAttempt(sessionId: string, why: string) {
+  linkAttempts.delete(sessionId);
+  attemptPhone.delete(sessionId);
+  if (sessionManager.isConnected(sessionId)) return;
+  log.info(`🧹 [Web] Removing unfinished link attempt ${sessionId} (${why})`);
+  await sessionManager.purgeSession(sessionId).catch(() => {});
+}
 
 /** Simple in-memory rate limit: `max` hits per `windowMs` per IP and key. */
 const hits = new Map<string, number[]>();
@@ -94,11 +109,8 @@ async function sessionState(sessionId: string) {
 function scheduleLinkTimeout(sessionId: string) {
   linkAttempts.add(sessionId);
   setTimeout(async () => {
-    linkAttempts.delete(sessionId);
-    if (!sessionManager.isConnected(sessionId)) {
-      log.info(`⌛ [Web] Link attempt ${sessionId} expired — removing`);
-      await sessionManager.purgeSession(sessionId).catch(() => {});
-    }
+    if (!linkAttempts.has(sessionId)) return; // already replaced or removed
+    await dropAttempt(sessionId, 'expired');
   }, LINK_TIMEOUT_MS).unref();
 }
 
@@ -136,6 +148,17 @@ app.post('/api/link', rateLimit('link', 5, 10 * 60 * 1000), async (req, res) => 
       return res.status(400).json({ error: 'Enter your full number with country code, e.g. 233501234567' });
     }
 
+    // A new attempt replaces any unfinished one from the same person: the
+    // previous attempt from this browser, and any pending code for this number.
+    // Two pending pairings for one number would fight each other.
+    const previous = typeof req.body?.previousSessionId === 'string' ? req.body.previousSessionId : '';
+    for (const id of Array.from(linkAttempts)) {
+      const samePhone = phone && attemptPhone.get(id) === phone;
+      if (id === previous || samePhone) {
+        await dropAttempt(id, id === previous ? 'replaced by a new attempt' : `new code requested for ${phone}`);
+      }
+    }
+
     const guestCount = sessionManager.getSessionIds().filter((id) => id.startsWith(GUEST_PREFIX)).length;
     if (guestCount >= MAX_GUEST_SESSIONS) {
       return res.status(503).json({ error: 'The bot is full right now. Please try again later.' });
@@ -144,13 +167,13 @@ app.post('/api/link', rateLimit('link', 5, 10 * 60 * 1000), async (req, res) => 
     const sessionId = GUEST_PREFIX + crypto.randomBytes(8).toString('hex');
     await createSession(sessionId, true);
     scheduleLinkTimeout(sessionId);
+    if (phone) attemptPhone.set(sessionId, phone);
     log.info(`🔗 [Web] New link attempt ${sessionId}${phone ? ' (pairing code)' : ' (QR)'}`);
 
     if (phone) {
       const code = await sessionManager.requestPairingCode(sessionId, phone);
       if (!code) {
-        linkAttempts.delete(sessionId);
-        await sessionManager.purgeSession(sessionId).catch(() => {});
+        await dropAttempt(sessionId, 'no pairing code');
         return res.status(500).json({ error: 'Could not get a pairing code. Try again, or use the QR code.' });
       }
       return res.json({ sessionId, pairingCode: code });

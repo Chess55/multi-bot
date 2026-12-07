@@ -239,6 +239,15 @@ function setBusy(busy) {
 let pollTimer = null;
 let currentPairingCode = '';
 
+// The last link attempt from this browser, kept across page reloads so a new
+// attempt can replace it.
+function readLastAttempt() {
+    try { return localStorage.getItem('lastLinkAttempt') || ''; } catch { return ''; }
+}
+function saveLastAttempt(id) {
+    try { localStorage.setItem('lastLinkAttempt', id); } catch {}
+}
+
 async function startLink(mode) {
     showError('linkError', '');
     const phone = document.getElementById('phoneNumber').value.replace(/[^0-9]/g, '');
@@ -252,7 +261,11 @@ async function startLink(mode) {
         const res = await fetch('/api/link', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(mode === 'code' ? { phoneNumber: phone } : {}),
+            // Send the unfinished attempt (if any) so the server removes it.
+            body: JSON.stringify({
+                ...(mode === 'code' ? { phoneNumber: phone } : {}),
+                previousSessionId: currentSession || readLastAttempt(),
+            }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.sessionId) {
@@ -261,6 +274,7 @@ async function startLink(mode) {
         }
 
         currentSession = data.sessionId;
+        saveLastAttempt(data.sessionId);
         setStep(2);
 
         if (data.pairingCode) {
