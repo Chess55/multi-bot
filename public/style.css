@@ -478,7 +478,20 @@ code {
 
 /* ── Channel ─────────────────────────────────────────── */
 .ch-header { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
-.ch-img { width: 56px; height: 56px; object-fit: cover; filter: grayscale(1) contrast(1.1); border: 1px solid var(--dim); }
+.ch-img {
+    width: 60px; height: 60px; object-fit: cover;
+    border-radius: 50%;
+    border: 1px solid var(--dim);
+    box-shadow: 0 0 0 3px rgba(57, 255, 106, 0.06);
+    transition: border-color var(--dur-base) var(--ease-out),
+                box-shadow var(--dur-base) var(--ease-out),
+                transform var(--dur-base) var(--ease-spring);
+}
+.ch-header:hover .ch-img {
+    border-color: var(--phosphor);
+    box-shadow: 0 0 18px rgba(57, 255, 106, 0.35);
+    transform: scale(1.06);
+}
 .ch-badge { font-size: 13px; color: var(--dim); }
 .btn-whatsapp {
     display: block; text-align: center; text-decoration: none;
