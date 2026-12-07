@@ -18,6 +18,14 @@
     --glow: 0 0 6px rgba(57, 255, 106, 0.55);
     --mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
     --crt: 'VT323', var(--mono);
+
+    /* Motion palette: one signature curve, three speeds */
+    --dur-quick: 120ms;
+    --dur-base: 220ms;
+    --dur-slow: 380ms;
+    --ease-out: cubic-bezier(0.2, 0, 0, 1);
+    --ease-in: cubic-bezier(0.3, 0, 1, 1);
+    --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -49,6 +57,17 @@ body {
     mix-blend-mode: multiply;
 }
 
+/* Ambient layer: a very dim matrix rain behind the terminal window */
+.matrix {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    z-index: 0; pointer-events: none;
+    opacity: 0.16;
+    mix-blend-mode: screen;
+    -webkit-mask-image: radial-gradient(ellipse 78% 68% at 50% 38%, transparent 34%, #000 78%);
+    mask-image: radial-gradient(ellipse 78% 68% at 50% 38%, transparent 34%, #000 78%);
+}
+
 /* Leftovers from the old theme that the script still creates */
 .particles, .ripple, .bg, .overlay { display: none !important; }
 
@@ -67,11 +86,37 @@ code {
 
 /* ── Terminal window ─────────────────────────────────── */
 .term {
+    position: relative;
+    overflow: hidden;
     max-width: 760px;
     margin: 32px auto;
     border: 1px solid var(--dim);
     background: linear-gradient(var(--void), var(--deep));
     box-shadow: 0 0 0 1px var(--faint), 0 0 60px rgba(57, 255, 106, 0.08);
+    z-index: 1;
+}
+
+/* Once every few seconds, a faint refresh band travels down the screen */
+.term::after {
+    content: '';
+    position: absolute; left: 0; right: 0; top: -180px;
+    height: 160px;
+    background: linear-gradient(
+        to bottom,
+        transparent,
+        rgba(57, 255, 106, 0.045) 40%,
+        rgba(57, 255, 106, 0.08) 50%,
+        rgba(57, 255, 106, 0.045) 60%,
+        transparent
+    );
+    pointer-events: none;
+    z-index: 3;
+    animation: crt-sweep 11s linear infinite;
+}
+@keyframes crt-sweep {
+    0%   { transform: translateY(0); }
+    55%  { transform: translateY(140vh); }
+    100% { transform: translateY(140vh); }
 }
 
 .titlebar {
@@ -85,9 +130,22 @@ code {
 
 .status-chip { display: inline-flex; align-items: center; gap: 8px; color: var(--phosphor); }
 .dot {
+    position: relative;
     width: 8px; height: 8px; background: var(--alarm);
+    transition: background var(--dur-base) linear, box-shadow var(--dur-base) linear;
 }
 .dot.green { background: var(--phosphor); box-shadow: var(--glow); }
+.dot.green::after {
+    content: '';
+    position: absolute; inset: -4px;
+    border: 1px solid var(--phosphor);
+    animation: dot-ping 2.4s var(--ease-out) infinite;
+}
+@keyframes dot-ping {
+    0%   { transform: scale(0.6); opacity: 0.9; }
+    70%  { transform: scale(1.6); opacity: 0; }
+    100% { transform: scale(1.6); opacity: 0; }
+}
 
 .music-toggle {
     background: none; border: 0; color: var(--dim);
@@ -107,11 +165,65 @@ code {
     white-space: pre;
     overflow: hidden;
     animation: power-on 1.1s steps(1, end) both;
+    transition: text-shadow var(--dur-base) var(--ease-out);
+}
+.ascii:hover {
+    text-shadow:
+        1px 0 rgba(255, 90, 90, 0.55),
+        -1px 0 rgba(0, 220, 255, 0.45),
+        0 0 12px rgba(57, 255, 106, 0.8);
 }
 
 .tagline {
     margin-top: 18px;
     color: var(--dim);
+}
+
+/* ── The quote ───────────────────────────────────────── */
+.quote {
+    margin-top: 22px;
+    padding: 2px 0 2px 16px;
+    border-left: 2px solid var(--faint);
+    transition: border-color var(--dur-base) var(--ease-out);
+}
+.quote:hover { border-left-color: var(--phosphor); }
+.quote-line {
+    font-family: var(--crt);
+    font-size: clamp(27px, 4.4vw, 36px);
+    line-height: 1.15;
+    letter-spacing: 0.5px;
+    color: var(--phosphor);
+    text-shadow: var(--glow);
+    min-height: 1.2em;
+}
+.qprompt { color: var(--dim); margin-right: 10px; }
+.quote-text { position: relative; }
+.quote-text.lit { animation: justice-pulse 1.1s var(--ease-out); }
+.quote:hover .quote-text { animation: justice-glitch 0.42s steps(2, end); }
+.quote-by {
+    display: block;
+    margin-top: 8px;
+    font-family: var(--mono);
+    font-style: normal;
+    font-size: 12.5px;
+    letter-spacing: 0.6px;
+    color: var(--dim);
+}
+/* Typed.js caret, styled as a terminal block */
+.typed-cursor {
+    color: var(--amber);
+    text-shadow: 0 0 8px rgba(255, 176, 0, 0.7);
+    animation: blink 0.9s steps(1, end) infinite;
+}
+@keyframes justice-pulse {
+    0%   { text-shadow: 0 0 4px rgba(57, 255, 106, 0.4); }
+    35%  { text-shadow: 0 0 26px rgba(57, 255, 106, 1); filter: brightness(1.5); }
+    100% { text-shadow: var(--glow); filter: none; }
+}
+@keyframes justice-glitch {
+    0%   { transform: translateX(-2px); text-shadow: 2px 0 var(--amber), -2px 0 rgba(0, 220, 255, 0.6); }
+    50%  { transform: translateX(2px);  text-shadow: -2px 0 var(--phosphor), 2px 0 rgba(255, 90, 90, 0.6); }
+    100% { transform: none;             text-shadow: var(--glow); }
 }
 
 .bootlog {
@@ -130,22 +242,44 @@ code {
     border-bottom: 1px solid var(--faint);
 }
 .tab {
+    position: relative;
     background: none; border: 0;
     padding: 10px 14px 9px;
     font: inherit; font-size: 14px;
     color: var(--dim);
     cursor: pointer;
     border-bottom: 2px solid transparent;
+    transition: color var(--dur-quick) linear, background var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
 }
-.tab:hover { color: var(--phosphor); }
+.tab::after {
+    content: '';
+    position: absolute; left: 14px; right: 14px; bottom: -2px;
+    height: 2px;
+    background: var(--phosphor);
+    box-shadow: 0 0 8px rgba(57, 255, 106, 0.8);
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform var(--dur-base) var(--ease-out);
+}
+.tab:hover { color: var(--phosphor); transform: translateY(-1px); }
+.tab:hover::after { transform: scaleX(1); }
 .tab.active {
     color: var(--void);
     background: var(--phosphor);
     border-bottom-color: var(--phosphor);
+    transform: none;
 }
+.tab.active::after { display: none; }
 
 .panel { display: none; padding: 24px 28px 28px; }
-.panel.active { display: block; }
+.panel.active {
+    display: block;
+    animation: panel-in var(--dur-slow) var(--ease-out) both;
+}
+@keyframes panel-in {
+    from { opacity: 0; transform: translateY(10px); filter: blur(2px); }
+    to   { opacity: 1; transform: none; filter: none; }
+}
 
 /* ── Steps (a real sequence, so it's numbered) ───────── */
 .steps {
@@ -163,7 +297,38 @@ code {
 .step.done::before { content: '[✓] '; }
 
 /* ── Content blocks ──────────────────────────────────── */
-.card { max-width: 560px; }
+.card {
+    position: relative;
+    max-width: 560px;
+}
+/* Hover: a phosphor bracket draws down the left edge and a soft
+   spotlight follows the pointer (--mx / --my are set in script.js). */
+.card::before {
+    content: '';
+    position: absolute; left: -13px; top: 2px; bottom: 2px; width: 2px;
+    background: var(--phosphor);
+    box-shadow: 0 0 10px rgba(57, 255, 106, 0.7);
+    opacity: 0.75;
+    transform: scaleY(0);
+    transform-origin: top center;
+    transition: transform var(--dur-base) var(--ease-out);
+    pointer-events: none;
+}
+.card:hover::before { transform: scaleY(1); }
+.card::after {
+    content: '';
+    position: absolute; inset: -12px -14px;
+    background: radial-gradient(
+        240px circle at var(--mx, 50%) var(--my, 0%),
+        rgba(57, 255, 106, 0.10),
+        transparent 65%
+    );
+    opacity: 0;
+    transition: opacity var(--dur-base) linear;
+    pointer-events: none;
+}
+.card:hover::after { opacity: 1; }
+.card > * { position: relative; z-index: 1; }
 
 .card h2 {
     font-family: var(--crt);
@@ -185,6 +350,7 @@ code {
     border: 1px solid var(--dim);
     background: var(--void);
     padding: 0 12px;
+    transition: border-color var(--dur-quick) linear, box-shadow var(--dur-base) var(--ease-out);
 }
 .prompt-input:focus-within { border-color: var(--phosphor); box-shadow: var(--glow); }
 .prompt-input input {
@@ -200,7 +366,7 @@ code {
 .hint { font-size: 12.5px; color: var(--dim); margin-bottom: 20px; }
 .biz-check {
     display: flex; align-items: center; gap: 8px;
-    font-size: 13px; color: var(--text);
+    font-size: 13px; color: var(--phosphor);
     margin: 2px 0 6px; cursor: pointer;
 }
 .biz-check input { width: 15px; height: 15px; accent-color: var(--accent, #33ff88); cursor: pointer; }
@@ -329,7 +495,13 @@ code {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 12px 4px;
     border-bottom: 1px solid var(--faint);
+    transition: background var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
 }
+.session-card:hover {
+    background: rgba(57, 255, 106, 0.045);
+    transform: translateX(3px);
+}
+.session-card:hover .session-avatar { box-shadow: 0 0 12px rgba(57, 255, 106, 0.35); }
 .session-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .session-avatar {
     width: 30px; height: 30px; flex-shrink: 0;
@@ -365,10 +537,27 @@ footer {
 /* ── Motion: responses to what people do ─────────────── */
 
 /* Panels and cards draw in top-down, like a terminal repainting */
-.enter { animation: redraw 0.38s steps(8, end) both; }
+.enter { animation: redraw var(--dur-slow) var(--ease-out) both; }
 @keyframes redraw {
-    from { clip-path: inset(0 0 100% 0); opacity: 0.4; }
-    to   { clip-path: inset(0 0 0 0);    opacity: 1; }
+    from { clip-path: inset(0 0 92% 0); opacity: 0.35; transform: translateY(6px); filter: blur(2px); }
+    60%  { opacity: 1; }
+    to   { clip-path: inset(0 0 0 0);    opacity: 1; transform: none; filter: none; }
+}
+
+/* Contents of an entering block arrive just behind it */
+.enter > :not(.line-in):not(.row-in) { animation: fade-rise var(--dur-base) var(--ease-out) both; }
+.enter > :nth-child(1)  { animation-delay: 30ms; }
+.enter > :nth-child(2)  { animation-delay: 55ms; }
+.enter > :nth-child(3)  { animation-delay: 80ms; }
+.enter > :nth-child(4)  { animation-delay: 105ms; }
+.enter > :nth-child(5)  { animation-delay: 130ms; }
+.enter > :nth-child(6)  { animation-delay: 155ms; }
+.enter > :nth-child(7)  { animation-delay: 180ms; }
+.enter > :nth-child(8)  { animation-delay: 205ms; }
+.enter > :nth-child(n+9) { animation-delay: 220ms; }
+@keyframes fade-rise {
+    from { opacity: 0; transform: translateY(5px); }
+    to   { opacity: 1; transform: none; }
 }
 
 /* Headings type out with a block cursor */
@@ -449,8 +638,9 @@ footer {
 .btn, .btn-back, .btn-copy, .btn-whatsapp, .icon-btn, .tab {
     transition: background 0.15s, color 0.15s, box-shadow 0.2s, border-color 0.15s, transform 0.08s;
 }
-.btn:active, .btn-back:active, .btn-copy:active, .btn-whatsapp:active, .icon-btn:active { transform: translateY(1px); }
-.btn { position: relative; overflow: hidden; }
+.btn:active, .btn-back:active, .btn-copy:active, .btn-whatsapp:active, .icon-btn:active { transform: translateY(1px) scale(0.995); }
+.btn { position: relative; overflow: hidden; transition: background var(--dur-quick) linear, color var(--dur-quick) linear, box-shadow var(--dur-base) var(--ease-out), transform var(--dur-quick) var(--ease-out); }
+.btn:hover { box-shadow: 0 0 24px rgba(57, 255, 106, 0.35), inset 0 0 12px rgba(255, 255, 255, 0.12); }
 .btn::before {
     content: '';
     position: absolute; inset: 0;
@@ -480,6 +670,7 @@ footer {
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
+    .matrix { display: none; }
 }
 
 /* ── Small screens ───────────────────────────────────── */

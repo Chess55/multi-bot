@@ -159,6 +159,122 @@ function bootSequence() {
     lines.forEach((l, i) => { l.style.animationDelay = `${0.55 + i * 0.18}s`; l.classList.add('boot'); });
 }
 
+// ── Ambient layer: matrix rain behind the terminal ─────
+function initMatrix() {
+    const canvas = document.getElementById('matrix');
+    if (!canvas || reduceMotion) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const glyphs = 'アカサタナハマヤラワ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ<>/\\|=+*#$%';
+    const fontSize = 14;
+    let columns = 0;
+    let drops = [];
+    let w = 0, h = 0;
+
+    function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        w = window.innerWidth;
+        h = window.innerHeight;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        columns = Math.ceil(w / fontSize);
+        drops = Array.from({ length: columns }, () => Math.random() * -80);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, w, h);
+    }
+
+    let last = 0;
+    function frame(now) {
+        requestAnimationFrame(frame);
+        if (document.hidden || reduceMotion) return;
+        if (now - last < 50) return; // ~20fps is all an ambient layer needs
+        last = now;
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.09)';
+        ctx.fillRect(0, 0, w, h);
+        ctx.font = `${fontSize}px 'IBM Plex Mono', monospace`;
+
+        for (let i = 0; i < columns; i++) {
+            const y = drops[i] * fontSize;
+            if (y > 0) {
+                const lead = Math.random() > 0.965;
+                ctx.fillStyle = lead ? '#d8ffe4' : '#39ff6a';
+                ctx.fillText(glyphs[(Math.random() * glyphs.length) | 0], i * fontSize, y);
+            }
+            if (y > h && Math.random() > 0.975) drops[i] = Math.random() * -20;
+            drops[i] += 1;
+        }
+    }
+
+    resize();
+    window.addEventListener('resize', resize);
+    requestAnimationFrame(frame);
+}
+
+// ── Fetched tools: Typed.js, Baffle, VanillaTilt ───────
+/** Type the quote out on load, like the terminal is speaking. */
+function initQuote() {
+    const el = document.getElementById('quoteText');
+    if (!el) return;
+    if (reduceMotion || typeof Typed === 'undefined') {
+        el.classList.add('lit');
+        return;
+    }
+    const text = el.dataset.text || el.textContent;
+    new Typed(el, {
+        strings: [text],
+        typeSpeed: 62,
+        startDelay: 850,
+        cursorChar: '█',
+        showCursor: true,
+        onComplete: (self) => {
+            el.classList.add('lit');
+            if (self.cursor) self.cursor.style.animationDuration = '1.1s';
+        },
+    });
+}
+
+/** Scramble tab labels and small labels on hover (baffle). */
+function initScramble() {
+    if (reduceMotion || typeof baffle === 'undefined') return;
+    document.querySelectorAll('.tab, .ch-badge, .quote-by').forEach(el => {
+        const b = baffle(el, { characters: '01#$%&/\\<>', speed: 55 });
+        el.addEventListener('pointerenter', () => b.reveal(520));
+        el.addEventListener('pointerleave', () => b.reveal(0));
+    });
+}
+
+/** Feed pointer position into cards so their spotlight follows the mouse. */
+function initCardSpotlight() {
+    if (reduceMotion) return;
+    document.addEventListener('pointermove', e => {
+        if (e.pointerType === 'touch') return;
+        const card = e.target.closest && e.target.closest('.card');
+        if (!card) return;
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+        card.style.setProperty('--my', `${e.clientY - r.top}px`);
+    }, { passive: true });
+}
+
+/** Give the channel card a little physical depth. */
+function initTilt() {
+    if (reduceMotion || typeof VanillaTilt === 'undefined') return;
+    if (!window.matchMedia('(pointer: fine)').matches) return;
+    const card = document.querySelector('.channel.card');
+    if (!card) return;
+    VanillaTilt.init(card, {
+        max: 5,
+        speed: 450,
+        glare: true,
+        'max-glare': 0.1,
+        scale: 1.01,
+        gyroscope: false,
+    });
+}
+
 // ── Tabs ───────────────────────────────────────────────
 function switchTab(name) {
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -474,6 +590,11 @@ async function deleteSession(id) {
 // ── Init ───────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
     bootSequence();
+    initMatrix();
+    initQuote();
+    initScramble();
+    initCardSpotlight();
+    initTilt();
     loadStatus();
     setInterval(loadStatus, 10000);
 

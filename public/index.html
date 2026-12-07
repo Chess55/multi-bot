@@ -12,6 +12,7 @@
 </head>
 <body>
     <div class="scanlines" aria-hidden="true"></div>
+    <canvas id="matrix" class="matrix" aria-hidden="true"></canvas>
 
     <audio id="bgm" loop muted>
         <source src="bgm.m4a" type="audio/mp4">
@@ -36,6 +37,14 @@
 ███████╗██║╚██████╔╝██║  ██║   ██║          ██║   ██║  ██║╚██████╔╝██║  ██║██║ ╚═╝ ██║██║
 ╚══════╝╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝          ╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝╚═╝     ╚═╝╚═╝</pre>
             <p class="tagline">WhatsApp bot. Justice is written by me.</p>
+
+            <blockquote class="quote" aria-label="“I am Justice.” — Light Yagami">
+                <p class="quote-line">
+                    <span class="qprompt" aria-hidden="true">&gt;</span>
+                    <span class="quote-text" id="quoteText" data-text="I am Justice.">I am Justice.</span>
+                </p>
+                <cite class="quote-by">— Light Yagami</cite>
+            </blockquote>
 
             <div class="bootlog" aria-live="polite">
                 <p><span class="pr">&gt;</span> linked accounts <b id="statSessions">0</b></p>
@@ -169,6 +178,9 @@
         </footer>
     </main>
 
+    <script src="vendor/baffle.min.js"></script>
+    <script src="vendor/typed.umd.js"></script>
+    <script src="vendor/vanilla-tilt.min.js"></script>
     <script src="script.js"></script>
 </body>
 </html>
