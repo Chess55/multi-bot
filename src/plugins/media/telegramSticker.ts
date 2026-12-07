@@ -1,5 +1,4 @@
 import type { CommandModule } from '../../types/index.js';
-import type { Sticker as PackSticker } from '@whiskeysockets/baileys';
 import { log } from '../../utils/logger.js';
 import { downloadTelegramStickerPack } from '../../utils/telegramSticker.js';
 
@@ -26,6 +25,15 @@ import { downloadTelegramStickerPack } from '../../utils/telegramSticker.js';
 // ---------------------------------------------------------------------------
 
 const MAX_STICKERS = 60; // WhatsApp hard limit enforced by the Baileys fork
+
+// Item shape accepted by a stickerPack message (the fork does not export its
+// `Sticker` type).
+interface PackSticker {
+  data: Buffer;
+  emojis?: string[];
+  accessibilityLabel?: string;
+  mimetype?: string;
+}
 
 interface ParsedArgs {
   packInput: string;

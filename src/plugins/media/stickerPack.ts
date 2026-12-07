@@ -1,6 +1,6 @@
 import type { CommandModule } from '../../types/index.js';
 import type { SimplifiedMessage } from '../../bot/botHandler.js';
-import type { BaileysEventMap, WAMessage, WASocket, Sticker as PackSticker } from '@whiskeysockets/baileys';
+import type { BaileysEventMap, WAMessage, WASocket } from '@whiskeysockets/baileys';
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { Sticker, StickerTypes } from 'wa-sticker-formatter';
 import { deflateSync } from 'zlib';
@@ -29,7 +29,16 @@ import { log } from '../../utils/logger.js';
 const MAX_STICKERS = 60; // WhatsApp hard limit enforced by the fork
 const ALBUM_ASSOCIATION = 1; // proto.MessageAssociation.AssociationType.MEDIA_ALBUM
 
-// Reuse Baileys' Sticker type for pack items (data must be a WAMediaUpload)
+// Shape of one item in a stickerPack message (the Baileys fork does not export
+// its `Sticker` type, so this mirrors what sendMessage accepts).
+interface PackSticker {
+  data: Buffer;
+  emojis?: string[];
+  accessibilityLabel?: string;
+  mimetype?: string;
+}
+
+// Reuse the pack item shape for pack items (data must be a WAMediaUpload)
 type PackStickerItem = PackSticker;
 
 interface PackCollection {
