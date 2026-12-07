@@ -16,6 +16,7 @@ import { Boom } from '@hapi/boom';
 import prisma from '../database/prisma.js';
 import { usePrismaAuthState } from '../libs/baileys/usePrismaAuthState.js';
 import { log } from '../utils/logger.js';
+import { removeStatusSettings } from '../services/statusSettings.js';
 import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
 
@@ -113,6 +114,8 @@ export class SessionManager {
   private sessionCallbacks: SessionCallback[] = [];
   private disconnectCallbacks: SessionDisconnectCallback[] = [];
   private saveCredsMap: Map<string, () => Promise<void>> = new Map();
+  /** Stops a session's auth writes once it is logged out or removed. */
+  private authDisposers: Map<string, () => void> = new Map();
   // Baileys' own log. Set BAILEYS_LOG_FILE (e.g. logs/baileys.log) to write
   // it to a file as JSON lines instead of the console — needed for debug/trace,
   // which are far too noisy for the terminal.
@@ -156,8 +159,10 @@ export class SessionManager {
     }
 
     this.purged.delete(sessionId);
-    const { state, saveCreds } = await usePrismaAuthState(sessionId, forceClear);
+    this.authDisposers.get(sessionId)?.();
+    const { state, saveCreds, dispose } = await usePrismaAuthState(sessionId, forceClear);
     this.saveCredsMap.set(sessionId, saveCreds);
+    this.authDisposers.set(sessionId, dispose);
 
     const version = await getWaVersion();
     const creds = state.creds as any;
@@ -359,18 +364,21 @@ export class SessionManager {
           return;
         }
 
+        // Logged out (unlinked from the phone): the session can never come
+        // back, so remove it completely. The user links again from the web
+        // page and gets a fresh session.
+        if (isLoggedOut) {
+          log.info(`🚪 [SessionManager] ${sessionId} was logged out from the phone — removing it`);
+          await this.purgeSession(sessionId);
+          log.info(`🧹 [SessionManager] Removed logged-out session ${sessionId}; the user can link again`);
+          return;
+        }
+
         await this.updateWaSessionMeta(sessionId, {
-          status: isLoggedOut ? 'logged_out' : 'disconnected',
+          status: 'disconnected',
           isActive: false,
           lastDisconnectedAt: new Date(),
         });
-
-        // Logged out (unlinked from the phone): its keys are useless now, so
-        // delete them; otherwise it is reloaded and fails on every restart.
-        if (isLoggedOut) {
-          await prisma.waAuthState.deleteMany({ where: { sessionId } }).catch(() => {});
-          log.info(`🧹 [SessionManager] Removed auth data for logged-out session: ${sessionId}`);
-        }
 
         if (shouldReconnect) {
           const attempts = this.reconnectAttempts.get(sessionId) || 0;
@@ -417,6 +425,8 @@ export class SessionManager {
           lastConnectedAt: new Date(),
           phoneNumber,
         });
+
+        if (phoneNumber) await this.removeStaleSessionsFor(phoneNumber, sessionId);
       }
     });
 
@@ -497,6 +507,9 @@ export class SessionManager {
   async purgeSession(sessionId: string, logout = false): Promise<void> {
     const socket = this.sessions.get(sessionId);
     this.purged.add(sessionId); // stop auto-reconnect when the socket closes
+    // Stop pending auth writes first, so they can't recreate deleted rows.
+    this.authDisposers.get(sessionId)?.();
+    this.authDisposers.delete(sessionId);
     if (socket) {
       try {
         if (logout && this.connectedSessions.has(sessionId)) await socket.logout();
@@ -511,8 +524,29 @@ export class SessionManager {
     this.pairingRequests.delete(sessionId);
     await prisma.waAuthState.deleteMany({ where: { sessionId } }).catch(() => {});
     await prisma.waSession.deleteMany({ where: { sessionId } }).catch(() => {});
+    removeStatusSettings(sessionId);
     await this.triggerDisconnectCallbacks(sessionId);
     this.reconnectAttempts.delete(sessionId);
+  }
+
+  /**
+   * When a number links again, remove its older sessions that are no longer
+   * connected (for example one left over from before a logout).
+   */
+  private async removeStaleSessionsFor(phoneNumber: string, keepSessionId: string): Promise<void> {
+    try {
+      const rows = await prisma.waSession.findMany({
+        where: { phoneNumber, NOT: { sessionId: keepSessionId } },
+        select: { sessionId: true },
+      });
+      for (const { sessionId } of rows) {
+        if (this.connectedSessions.has(sessionId)) continue;
+        log.info(`🧹 [SessionManager] ${phoneNumber} linked again as ${keepSessionId} — removing old session ${sessionId}`);
+        await this.purgeSession(sessionId);
+      }
+    } catch (error) {
+      log.error(`[SessionManager] Could not clean up old sessions for ${phoneNumber}:`, error as object);
+    }
   }
 
   /** Session ids that exist right now (connected or waiting to be linked). */
@@ -603,6 +637,17 @@ export class SessionManager {
         }
         sessionIds.push(r.sessionId);
       }
+
+      // Session records with no login data left (logged out earlier, or never
+      // finished linking) can't reconnect — remove them so they don't linger.
+      const orphans = await prisma.waSession
+        .findMany({ where: { sessionId: { notIn: sessionIds } }, select: { sessionId: true } })
+        .catch(() => [] as { sessionId: string }[]);
+      for (const { sessionId: sid } of orphans) {
+        await prisma.waSession.deleteMany({ where: { sessionId: sid } }).catch(() => {});
+        removeStatusSettings(sid);
+      }
+      if (orphans.length) log.info(`🧹 [SessionManager] Removed ${orphans.length} session record(s) with no login data`);
 
       const includeRaw = process.env.INCLUDE_SESSIONS?.trim();
       const excludeRaw = process.env.EXCLUDE_SESSIONS?.trim();

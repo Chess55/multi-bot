@@ -68,7 +68,7 @@ export async function removeAuthValue(
 export async function usePrismaAuthState(
   sessionId: string,
   forceClear = false,
-): Promise<{ state: AuthenticationState; saveCreds: () => Promise<void> }> {
+): Promise<{ state: AuthenticationState; saveCreds: () => Promise<void>; dispose: () => void }> {
   // ── force-clear: hapus semua auth data ───────────────────────
   if (forceClear) {
     log.info(`[usePrismaAuthState] Force-clearing auth data for "${sessionId}"`);
@@ -122,9 +122,13 @@ export async function usePrismaAuthState(
 
   // Background queue for key writes (see keys.set below)
   let writeQueue: Promise<void> = Promise.resolve();
+  // Set once the session is logged out or removed: from then on nothing is
+  // written, so late key/creds writes can't bring deleted auth data back.
+  let disposed = false;
 
   // ── saveCreds ─────────────────────────────────────────────────
   const saveCreds = async () => {
+    if (disposed) return;
     try {
       const serialized = JSON.parse(JSON.stringify(creds, BufferJSON.replacer));
       await prisma.waAuthState.upsert({
@@ -185,7 +189,9 @@ export async function usePrismaAuthState(
           // 2) Persist to MongoDB in the background. Baileys must not wait on
           //    the remote DB, or WhatsApp times out the pre-key upload (408).
           //    Writes are chained so they are applied in order.
+          if (disposed) return;
           writeQueue = writeQueue.then(async () => {
+            if (disposed) return;
             const BATCH = 25;
             for (let i = 0; i < writes.length; i += BATCH) {
               const results = await Promise.allSettled(writes.slice(i, i + BATCH).map((w) => w()));
@@ -200,5 +206,8 @@ export async function usePrismaAuthState(
       },
     },
     saveCreds,
+    dispose: () => {
+      disposed = true;
+    },
   };
 }

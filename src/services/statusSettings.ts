@@ -49,3 +49,11 @@ export function updateStatusSettings(sessionId: string, patch: Partial<StatusSet
   save();
   return all[sessionId];
 }
+
+/** Forget an account's settings (used when it logs out or is removed). */
+export function removeStatusSettings(sessionId: string): void {
+  const all = load();
+  if (!(sessionId in all)) return;
+  delete all[sessionId];
+  save();
+}
