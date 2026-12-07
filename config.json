@@ -1,7 +1,7 @@
 {
   "ownerNumbers": ["233530692713@s.whatsapp.net"],
   "prefixes": ["."],
-  "selfOnly": false,
+  "selfOnly": true,
   "publicInGroups": false,
   "publicCommands": [
     "ping", "help", "sticker", "stickertoimage",
