@@ -189,22 +189,32 @@ export class SessionManager {
     const pairedPlatform = String(creds?.platform || '').toLowerCase();
     const storedPlatform = getSessionPlatform(sessionId);
     const browser = pickBrowser(storedPlatform, pairedPlatform);
+    const browserName = String(browser[1]).toLowerCase();
+    const userAgentClass =
+      browserName === 'smba' || browserName === 'smb_android'
+        ? 'SMB_ANDROID (phone-class)'
+        : browserName === 'smbi' || browserName === 'smb_ios'
+          ? 'SMB_IOS (phone-class)'
+          : browserName.includes('android')
+            ? 'ANDROID (phone-class)'
+            : 'WEB (view-once withheld)';
     const identity = creds?.me?.id
       ? `existing session, paired as ${creds?.platform || 'unknown'}`
       : 'new pairing';
     log.info(
-      `🪪 [SessionManager] ${sessionId}: browser=${browser.join('/')} (${identity})`
+      `🪪 [SessionManager] ${sessionId}: browser=${browser.join('/')} ua=${userAgentClass} (${identity})`
     );
 
     const socket = makeWASocket({
       version,
       auth: state,
       logger: this.logger,
-      // WhatsApp only fans view-once media out to Android companions. adevosxbot
-      // (via davexbaileys) pairs as Android for exactly this reason, so new
-      // pairings default to Android here too. Set WA_BROWSER=windows to keep
-      // the old web-class identity. Existing registered sessions are left on
-      // their current identity because the platform is fixed at pairing.
+      // WhatsApp only fans view-once media out to phone-class companions.
+      // Android and Business-Android (smba, patched to SMB_ANDROID) are both
+      // phone-class; a WEB identity silently receives empty view-once
+      // envelopes. Set WA_BROWSER=windows to opt into the old web identity.
+      // The registered identity is fixed at pairing, so a session linked as
+      // WEB must be unlinked and linked again to gain view-once.
       browser,
       // davexbaileys' requestPlaceholderResend dereferences a
       // `placeholderResendCache` that the fork never forwards to its receive
