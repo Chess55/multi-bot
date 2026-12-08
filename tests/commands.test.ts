@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test, { after } from 'node:test';
+import type { CommandModule } from '../src/types/index.js';
+import { extractViewOnceMedia } from '../src/plugins/basic/viewOnce.js';
+
+// The settings commands write into data/*.json. Snapshot those files so a test
+// run never leaves the repository dirty, then restore them when the file ends.
+const SETTINGS_FILES = [
+  'view-once-settings.json',
+  'status-settings.json',
+  'anti-delete-settings.json',
+];
+const SETTINGS_DIR = path.join(process.cwd(), 'data');
+const settingsSnapshots = new Map<string, string | null>();
+
+for (const name of SETTINGS_FILES) {
+  const file = path.join(SETTINGS_DIR, name);
+  settingsSnapshots.set(file, existsSync(file) ? readFileSync(file, 'utf-8') : null);
+}
+
+after(() => {
+  for (const [file, contents] of settingsSnapshots) {
+    if (contents === null) rmSync(file, { force: true });
+    else writeFileSync(file, contents, 'utf-8');
+  }
+});
+
+const PLUGIN_ROOT = path.join(process.cwd(), 'src', 'plugins');
+const SKIP_FILES = new Set(['index.ts', 'types.ts', 'pluginManager.ts']);
+
+async function collectPluginFiles(dir: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectPluginFiles(fullPath)));
+    } else if (entry.isFile() && entry.name.endsWith('.ts') && !SKIP_FILES.has(entry.name)) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+interface LoadedCommand {
+  file: string;
+  module: CommandModule;
+}
+
+async function loadAllCommands(): Promise<LoadedCommand[]> {
+  const files = await collectPluginFiles(PLUGIN_ROOT);
+  const loaded: LoadedCommand[] = [];
+  for (const file of files) {
+    const imported: any = await import(pathToFileURL(file).href);
+    assert.ok(imported.default, `${file} must default-export a CommandModule`);
+    loaded.push({ file: path.relative(process.cwd(), file), module: imported.default });
+  }
+  return loaded;
+}
+
+function createHarness(sessionId: string) {
+  const sent: any[] = [];
+  const socket: any = {
+    user: { id: '233500000000:1@s.whatsapp.net' },
+    sendMessage: async (jid: string, payload: any) => {
+      sent.push({ jid, payload });
+      return { key: { id: 'test-message', remoteJid: jid } };
+    },
+    groupMetadata: async () => ({ participants: [] }),
+    ev: { on() {}, off() {} },
+    updateMediaMessage: async (message: any) => message,
+  };
+
+  const context: any = {
+    socket,
+    sessionId,
+    fromJid: '233500000000@s.whatsapp.net',
+    fromMe: true,
+    pushName: 'Tester',
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    message: {
+      key: {
+        remoteJid: '233500000000@s.whatsapp.net',
+        id: 'test-message',
+        fromMe: true,
+      },
+      message: { conversation: '.test' },
+    },
+    simplified: {
+      user_id: '233500000000@s.whatsapp.net',
+      fromMe: true,
+      timeStampHandler: Date.now(),
+      matchedPrefix: '.',
+      groupName: 'Test',
+      isSticker: false,
+      isQuotedSticker: false,
+    },
+  };
+
+  return { sent, context };
+}
+
+const commands = await loadAllCommands();
+const byName = new Map(commands.map((entry) => [entry.module.config.name, entry]));
+
+test('every plugin file exports a valid, uniquely named command', () => {
+  assert.ok(commands.length >= 45, `expected at least 45 commands, found ${commands.length}`);
+
+  const allowedCategories = new Set([
+    'general', 'tools', 'ai', 'media', 'group', 'owner', 'session',
+  ]);
+  const names = new Set<string>();
+
+  for (const { file, module } of commands) {
+    const config = module.config;
+    assert.ok(config, `${file}: missing config`);
+    assert.match(config.name, /^[A-Za-z0-9_]+$/, `${file}: invalid command name`);
+    assert.ok(config.description?.trim(), `${file}: missing description`);
+    assert.ok(config.usage?.trim(), `${file}: missing usage`);
+    assert.equal(typeof module.handler, 'function', `${file}: missing handler`);
+    assert.ok(
+      allowedCategories.has(config.category || 'general'),
+      `${file}: unknown category "${config.category}"`,
+    );
+    const canonical = config.name.toLowerCase();
+    assert.ok(!names.has(canonical), `duplicate command name "${config.name}"`);
+    names.add(canonical);
+  }
+
+  const aliases = new Map<string, string>();
+  for (const { file, module } of commands) {
+    const canonical = module.config.name.toLowerCase();
+    for (const alias of module.config.aliases || []) {
+      const lower = alias.toLowerCase();
+      assert.match(alias, /^[a-z0-9_]+$/i, `${file}: bad alias "${alias}"`);
+      if (lower === canonical) continue; // self-alias (e.g. aigroup -> aiGroup)
+      assert.ok(!names.has(lower), `${file}: alias "${alias}" clashes with a command name`);
+      assert.ok(!aliases.has(lower), `${file}: alias "${alias}" is used twice`);
+      aliases.set(lower, module.config.name);
+    }
+  }
+});
+
+test('local commands answer with the expected output', async () => {
+  const cases: Array<{
+    command: string;
+    args?: string[];
+    expect: string;
+  }> = [
+    { command: 'ping', expect: 'Pong' },
+    { command: 'calc', args: ['2+2*3'], expect: 'Result: 8' },
+    { command: 'calc', expect: 'Usage' },
+    { command: 'binary', args: ['A'], expect: '01000001' },
+    { command: 'reverse', args: ['abc'], expect: 'cba' },
+    { command: 'quote', expect: 'Quote' },
+    { command: 'joke', expect: 'Joke' },
+    { command: 'changelog', expect: 'CHANGELOG' },
+    { command: 'status', expect: 'Bot Status' },
+    { command: 'statusinfo', expect: 'status settings' },
+    { command: 'deleted', expect: 'No deleted messages' },
+    { command: 'autovv', args: ['off'], expect: 'Auto view-once is OFF' },
+    { command: 'autowatch', args: ['off'], expect: 'Auto watch is OFF' },
+    { command: 'autolike', args: ['off'], expect: 'Auto like is OFF' },
+    { command: 'antidelete', args: ['off'], expect: 'Anti-delete is OFF' },
+    { command: 'vv', expect: 'Reply to a view once message' },
+    { command: 'music', expect: 'Music downloader' },
+    { command: 'youtube', expect: 'Please provide' },
+  ];
+
+  for (const testCase of cases) {
+    const entry = byName.get(testCase.command);
+    assert.ok(entry, `command "${testCase.command}" is not registered`);
+    const { sent, context } = createHarness(`test-${testCase.command}`);
+    await entry.module.handler(context, testCase.args || []);
+
+    const text = sent
+      .map((message) => String(message.payload?.text ?? message.payload?.caption ?? ''))
+      .join('\n');
+    assert.ok(
+      text.includes(testCase.expect),
+      `${testCase.command}: expected "${testCase.expect}" in output, got: ${text.slice(0, 200)}`,
+    );
+  }
+});
+
+test('network/media commands reject empty input without hanging', async () => {
+  const names = [
+    'facebook', 'instagram', 'tiktok', 'twitter', 'pinterest',
+    'pinsticker', 'sticker', 'stickerpack', 'stickerToImage',
+    'tgstickerpack', 'define', 'translate', 'weather',
+  ];
+
+  for (const name of names) {
+    const entry = byName.get(name);
+    assert.ok(entry, `command "${name}" is not registered`);
+    const { sent, context } = createHarness(`test-empty-${name}`);
+
+    await Promise.race([
+      entry.module.handler(context, []),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`${name} did not return within 5s`)), 5000),
+      ),
+    ]);
+
+    assert.ok(sent.length > 0, `${name}: sent no message for empty input`);
+  }
+});
+
+test('help renders a command detail without the banner', async () => {
+  const entry = byName.get('help');
+  assert.ok(entry);
+  const { sent, context } = createHarness('test-help');
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, ['ping']);
+  const text = sent.map((message) => String(message.payload?.text ?? '')).join('\n');
+  assert.ok(text.includes('PING'), `help detail missing: ${text.slice(0, 200)}`);
+  assert.ok(text.includes('.ping'));
+});
+
+test('view-once extraction recognises photos, videos and locked voice notes', () => {
+  const image = extractViewOnceMedia({
+    viewOnceMessageV2: { message: { imageMessage: { viewOnce: true } } },
+  });
+  assert.equal(image?.mediaType, 'image');
+
+  const video = extractViewOnceMedia({
+    viewOnceMessageV2: { message: { videoMessage: { viewOnce: true } } },
+  });
+  assert.equal(video?.mediaType, 'video');
+
+  const audio = extractViewOnceMedia({
+    viewOnceMessageV2: {
+      message: { audioMessage: { viewOnce: true, mimetype: 'audio/ogg; codecs=opus', ptt: true } },
+    },
+  });
+  assert.equal(audio?.mediaType, 'audio');
+  assert.ok((audio?.message as any)?.audioMessage, 'audio node missing');
+
+  // A plain (non view-once) audio message must not be treated as locked.
+  const plainAudio = extractViewOnceMedia({ audioMessage: { mimetype: 'audio/ogg' } });
+  assert.equal(plainAudio, null);
+});
+
+test('music command is registered with song aliases', () => {
+  const music = byName.get('music');
+  assert.ok(music);
+  assert.deepEqual(music.module.config.aliases, ['song', 'mp3', 'playmusic']);
+  assert.equal(music.module.config.category, 'media');
+});

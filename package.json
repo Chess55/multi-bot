@@ -15,6 +15,8 @@
     "test:toolCallFilter": "tsx --test tests/toolCallFilter.test.ts",
     "test:aiServiceStream": "tsx --test tests/aiServiceStream.test.ts",
     "test:aiToolChaining": "tsx --test tests/aiToolChaining.test.ts",
+    "test:commands": "tsx --test --test-force-exit tests/commands.test.ts",
+    "test": "tsx --test --test-force-exit tests/*.test.ts",
     "type-check": "tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma db push",

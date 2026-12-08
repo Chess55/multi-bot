@@ -18,6 +18,28 @@ const changelogCommand: CommandModule = {
 ┃   _What's new?_
 ╰━━━━━━━━━━━━━━━━━━╯
 
+📅 *7 December 2026*
+
+╭━━━━━「 🎧 *Music Downloader* 」━━━━━╮
+┃
+┃ • *Feat:* Download any song as MP3 by
+┃   name or YouTube link.
+┃
+┃ • *Usage:* \`.music <song name>\`
+┃   \`.song <youtube link> --doc\`
+┃
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━━━━「 🔓 *Locked Voice Notes* 」━━━━━╮
+┃
+┃ • *Feat:* View-once voice notes are now
+┃   captured like photos and videos.
+┃
+┃ • *Usage:* reply with \`.vv\`
+┃   or enable \`.autovv on\`
+┃
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯
+
 📅 *17 August 2026*
 
 ╭━━━━━「 📨 *Telegram Sticker Pack* 」━━━━━╮

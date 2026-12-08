@@ -17,7 +17,7 @@ const autovvCmd: CommandModule = {
 
     await context.socket.sendMessage(context.fromJid, {
       text: next
-        ? '🔓 *Auto view-once is ON*\n\nIncoming view-once photos and videos will be saved and re-sent automatically.\n\nTurn off: *.autovv off*'
+        ? '🔓 *Auto view-once is ON*\n\nIncoming view-once photos, videos and voice notes will be saved and re-sent automatically.\n\nTurn off: *.autovv off*'
         : '🔓 *Auto view-once is OFF*\n\nView-once media will no longer be revealed automatically. You can still reply to one with *.vv*.',
     });
   },

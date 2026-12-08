@@ -14,7 +14,7 @@ if (!fs.existsSync(VIEW_ONCE_DIR)) {
   fs.mkdirSync(VIEW_ONCE_DIR, { recursive: true });
 }
 
-type MediaType = 'image' | 'video';
+type MediaType = 'image' | 'video' | 'audio';
 
 interface StoredViewOnce {
   chatId: string;
@@ -123,7 +123,7 @@ function getContextInfo(content: any): any {
  * Extract the media node from a message.
  * When `requireViewOnceFlag` is true only actual view-once media is returned.
  */
-function getViewOnceMedia(
+export function extractViewOnceMedia(
   content: any,
   requireViewOnceFlag = true,
 ): { message: WAMessage['message']; mediaType: MediaType } | null {
@@ -131,6 +131,7 @@ function getViewOnceMedia(
   const inner = unwrapViewOnce(content);
   const image = inner?.imageMessage;
   const video = inner?.videoMessage;
+  const audio = inner?.audioMessage;
 
   if (image && (!requireViewOnceFlag || image.viewOnce || wrapped)) {
     return { message: inner, mediaType: 'image' };
@@ -138,6 +139,12 @@ function getViewOnceMedia(
 
   if (video && (!requireViewOnceFlag || video.viewOnce || wrapped)) {
     return { message: inner, mediaType: 'video' };
+  }
+
+  // View-once voice notes ("locked audio") arrive the same way as photos:
+  // an audioMessage with viewOnce=true inside a viewOnceMessage wrapper.
+  if (audio && (!requireViewOnceFlag || audio.viewOnce || wrapped)) {
+    return { message: inner, mediaType: 'audio' };
   }
 
   return null;
@@ -150,7 +157,7 @@ function buildMediaMessage(
   quotedId?: string,
   requireViewOnceFlag = false,
 ): { message: WAMessage; mediaType: MediaType } | null {
-  const media = getViewOnceMedia(content, requireViewOnceFlag);
+  const media = extractViewOnceMedia(content, requireViewOnceFlag);
   if (!media) return null;
 
   return {
@@ -260,7 +267,7 @@ function senderOf(msg: WAMessage): string {
 function rememberPlainMedia(sessionId: string, msg: WAMessage): void {
   const chatId = msg.key?.remoteJid;
   if (!chatId || !msg.message) return;
-  if (getViewOnceMedia(msg.message, true)) return;
+  if (extractViewOnceMedia(msg.message, true)) return;
 
   const media = getMediaNode(msg.message);
   if (!media || !media.node?.mediaKey) return;
@@ -316,6 +323,9 @@ function findSavedMedia(
   const extensions: Array<{ ext: string; mediaType: MediaType }> = [
     { ext: 'jpg', mediaType: 'image' },
     { ext: 'mp4', mediaType: 'video' },
+    { ext: 'ogg', mediaType: 'audio' },
+    { ext: 'm4a', mediaType: 'audio' },
+    { ext: 'mp3', mediaType: 'audio' },
   ];
 
   for (const prefix of prefixes) {
@@ -338,11 +348,12 @@ function downloadBuffer(socket: WASocket, message: WAMessage): Promise<Buffer> {
   return downloadWithFallback(message, extra);
 }
 
-/** Extract the raw media node (`imageMessage` / `videoMessage`) from a message. */
+/** Extract the raw media node (`imageMessage` / `videoMessage` / `audioMessage`). */
 function getMediaNode(content: any): { node: any; mediaType: MediaType } | null {
   const inner = unwrapViewOnce(content);
   if (inner?.imageMessage) return { node: inner.imageMessage, mediaType: 'image' };
   if (inner?.videoMessage) return { node: inner.videoMessage, mediaType: 'video' };
+  if (inner?.audioMessage) return { node: inner.audioMessage, mediaType: 'audio' };
   return null;
 }
 
@@ -409,7 +420,7 @@ function writeToDisk(
   buffer: Buffer,
   mediaType: MediaType,
 ): string {
-  const extension = mediaType === 'image' ? 'jpg' : 'mp4';
+  const extension = mediaType === 'image' ? 'jpg' : mediaType === 'video' ? 'mp4' : 'ogg';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const filename = `${safeName(sessionId)}_${safeName(messageId || stamp)}.${extension}`;
 
@@ -453,11 +464,28 @@ async function sendMedia(
   buffer: Buffer,
   mediaType: MediaType,
   caption: string,
+  mimetype?: string,
 ): Promise<void> {
   if (mediaType === 'image') {
     await socket.sendMessage(chatId, { image: buffer, caption });
-  } else {
+    return;
+  }
+
+  if (mediaType === 'video') {
     await socket.sendMessage(chatId, { video: buffer, caption });
+    return;
+  }
+
+  // Re-send a recovered voice note as a playable push-to-talk audio message.
+  // WhatsApp does not render captions on audio bubbles, so the status line is
+  // sent as a separate text right after it.
+  await socket.sendMessage(chatId, {
+    audio: buffer,
+    mimetype: mimetype || 'audio/ogg',
+    ptt: true,
+  });
+  if (caption) {
+    await socket.sendMessage(chatId, { text: caption });
   }
 }
 
@@ -643,7 +671,7 @@ const vvCmd: CommandModule = {
         contextInfo.participant,
       );
       if (resent) {
-        const media = getViewOnceMedia(resent.message, false);
+        const media = extractViewOnceMedia(resent.message, false);
         if (media) {
           candidates.unshift({ message: resent, mediaType: media.mediaType });
         }
@@ -697,7 +725,10 @@ const vvCmd: CommandModule = {
           chatId,
           buffer,
           candidate.mediaType,
-          `✅ View once ${candidate.mediaType} saved!`,
+          candidate.mediaType === 'audio'
+            ? '✅ View-once voice note saved!'
+            : `✅ View once ${candidate.mediaType} saved!`,
+          getMediaNode(candidate.message?.message)?.node?.mimetype,
         );
         return;
       } catch (e) {
@@ -715,9 +746,9 @@ const vvCmd: CommandModule = {
     await context.socket.sendMessage(chatId, {
       text:
         "View-once media isn't available on this linked device.\n\n" +
-        'WhatsApp only delivers view-once photos and videos to phone-class ' +
-        'companions. If this is a WhatsApp Business number, link it again from ' +
-        'the dashboard with "This number uses WhatsApp Business" checked.',
+        'WhatsApp only delivers view-once photos, videos and voice notes to ' +
+        'phone-class companions. If this is a WhatsApp Business number, link ' +
+        'it again from the dashboard with "This number uses WhatsApp Business" checked.',
     });
   },
 };
@@ -744,7 +775,7 @@ export async function handleViewOnce(
     rememberPlainMedia(sessionId, msg);
 
     // Only capture media that is actually flagged as view-once.
-    const media = getViewOnceMedia(msg.message, true);
+    const media = extractViewOnceMedia(msg.message, true);
     if (!media) return;
 
     const mediaMessage = {
@@ -834,7 +865,10 @@ export async function handleViewOnce(
       chatId,
       mediaBuffer,
       media.mediaType,
-      `🔓 *View-once ${media.mediaType}*\n\nSaved automatically.`,
+      media.mediaType === 'audio'
+        ? '🔓 *View-once voice note*\n\nSaved automatically.'
+        : `🔓 *View-once ${media.mediaType}*\n\nSaved automatically.`,
+      getMediaNode(media.message)?.node?.mimetype,
     );
 
     log.info(
