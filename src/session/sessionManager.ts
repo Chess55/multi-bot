@@ -6,7 +6,6 @@ import {
   Browsers,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
-  proto,
 } from '@whiskeysockets/baileys';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
@@ -22,16 +21,12 @@ import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
 import { getSessionPlatform, clearSessionPlatform, type LinkPlatform } from '../services/linkPlatform.js';
 
-// Baileys' PlatformType enum has no named entries for the WhatsApp Business
-// companions, but the wire values exist: 1 = smba (Business Android),
-// 2 = smbi (Business iOS). Registering them lets `browser[1]` be 'smba' and
-// still be encoded correctly in deviceProps.platformType.
-(function registerBusinessPlatforms() {
-  const platformType = (proto as any).DeviceProps?.PlatformType;
-  if (!platformType) return;
-  if (platformType.SMBA === undefined) platformType.SMBA = 1;
-  if (platformType.SMBI === undefined) platformType.SMBI = 2;
-})();
+// WhatsApp Business companions need a specific registration identity:
+// UserAgent.platform = SMB_ANDROID, webInfo present, companion_platform_id =
+// CHROME, DeviceProps.platformType = ANDROID_PHONE. Stock Baileys cannot emit
+// SMB_ANDROID from the `browser` option, so patches/davexbaileys@2.5.28.patch
+// adds that mapping (see WhiskeySockets/Baileys#2782). Keep `browser[1]` as
+// 'smba' so the patch recognises the Business path.
 
 export interface SessionConfig {
   sessionId: string;
@@ -114,9 +109,10 @@ function pickBrowser(
   if (setting === 'windows' || setting === 'web') return Browsers.windows('Chrome');
 
   // WhatsApp Business phones refuse an Android *consumer* companion with
-  // "Use the same app on both devices". The Android Business companion (smba)
-  // is still an Android device, so view-once media keeps working, and it is
-  // what the Business app accepts for linked devices.
+  // "Use the same app on both devices". The patched Baileys emits the Business
+  // identity for this browser string: SMB_ANDROID user agent, webInfo present,
+  // Chrome companion id, and ANDROID_PHONE device type. That combination is
+  // accepted by WhatsApp Business and keeps view-once fan-out.
   if (platform === 'business' || pairedPlatform === 'smba') return ['Chrome', 'smba', '13'];
   // A session already paired as Business iOS must keep announcing that app.
   if (pairedPlatform === 'smbi') return ['Chrome', 'smbi', '13'];

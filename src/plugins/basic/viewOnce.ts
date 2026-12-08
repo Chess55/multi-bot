@@ -714,9 +714,10 @@ const vvCmd: CommandModule = {
     );
     await context.socket.sendMessage(chatId, {
       text:
-        "❌ View-once media isn't available on this device.\n\n" +
-        'WhatsApp no longer sends view-once photos/videos to linked (web) devices, ' +
-        "so they can't be downloaded here — even from a quoted message.",
+        "View-once media isn't available on this linked device.\n\n" +
+        'WhatsApp only delivers view-once photos and videos to phone-class ' +
+        'companions. If this is a WhatsApp Business number, link it again from ' +
+        'the dashboard with "This number uses WhatsApp Business" checked.',
     });
   },
 };

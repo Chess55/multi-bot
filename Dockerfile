@@ -17,6 +17,7 @@ WORKDIR /app
 # prisma/ is needed during install because the root postinstall runs
 # `prisma generate`.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches ./patches
 COPY prisma ./prisma
 
 RUN pnpm install --frozen-lockfile
