@@ -227,6 +227,38 @@ test('help renders a command detail without the banner', async () => {
   assert.ok(text.includes('.ping'));
 });
 
+test('the full help menu lists every public command exactly once', async () => {
+  const entry = byName.get('help');
+  assert.ok(entry);
+  const { sent, context } = createHarness('test-help-menu');
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, []);
+  const text = sent
+    .map((message) => String(message.payload?.caption ?? message.payload?.text ?? ''))
+    .join('\n');
+  assert.ok(text.length > 500, `help menu looks empty: ${text.slice(0, 200)}`);
+
+  for (const { file, module } of commands) {
+    if (module.config.ownerOnly) continue; // hidden from non-owner menus by design
+    const mentions = text.split(`\`.${module.config.name}\``).length - 1;
+    assert.equal(
+      mentions,
+      1,
+      `${file}: ${module.config.name} should appear once in the menu, found ${mentions}`,
+    );
+  }
+
+  assert.ok(text.includes('`.music`'), 'music missing from menu');
+  assert.ok(text.includes('`.vv`'), 'vv missing from menu');
+});
+
 test('view-once extraction recognises photos, videos and locked voice notes', () => {
   const image = extractViewOnceMedia({
     viewOnceMessageV2: { message: { imageMessage: { viewOnce: true } } },
