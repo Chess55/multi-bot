@@ -4,11 +4,14 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import vvCommand, { handleViewOnce, viewOnceInternals } from '../src/plugins/basic/viewOnce.js';
 import { updateViewOnceSettings } from '../src/services/viewOnceSettings.js';
-import { resolveChatJid } from '../src/utils/chatTarget.js';
+import { resolveChatJid, selfChatJid } from '../src/utils/chatTarget.js';
 
 const GROUP = '120363000000000001@g.us';
 const DM = '233500000001@s.whatsapp.net';
 const SENDER = '233500000001@s.whatsapp.net';
+// The fake socket below belongs to this account; recovered media must land in
+// its own "Message yourself" chat.
+const SELF = '233500000000@s.whatsapp.net';
 const VIEW_ONCE_DIR = path.join(process.cwd(), 'data', 'view-once');
 const SETTINGS_FILE = path.join(process.cwd(), 'data', 'view-once-settings.json');
 const SETTINGS_SNAPSHOT = existsSync(SETTINGS_FILE) ? readFileSync(SETTINGS_FILE, 'utf-8') : null;
@@ -167,6 +170,15 @@ test('resolveChatJid replies to the group, not to the participant', () => {
   assert.notEqual(resolveChatJid({ from: GROUP, user_id: SENDER }), SENDER);
 });
 
+test('selfChatJid strips the device suffix to address "Message yourself"', () => {
+  assert.equal(selfChatJid({ user: { id: '233500000000:12@s.whatsapp.net' } }), SELF);
+  assert.equal(selfChatJid({ user: { id: '233500000000@s.whatsapp.net' } }), SELF);
+  assert.equal(selfChatJid({ user: { id: '233500000000:3@lid' } }), SELF);
+  assert.equal(selfChatJid({ user: {} }), null);
+  assert.equal(selfChatJid({}), null);
+  assert.equal(selfChatJid(undefined), null);
+});
+
 test('view-once reveal works in a group when replying to the locked photo', async () => {
   const sessionId = uniqueSession('group-reply');
   const { socket, sent } = createSocket();
@@ -188,8 +200,14 @@ test('view-once reveal works in a group when replying to the locked photo', asyn
 
   const media = mediaMessages(sent);
   assert.equal(media.length, 1, `expected one revealed image, got: ${textOf(sent)}`);
-  assert.equal(media[0].jid, GROUP, 'revealed media must go to the group, not the sender');
+  assert.equal(media[0].jid, SELF, 'saved media must go to "Message yourself", not the group');
   assert.deepEqual(media[0].payload.image, IMAGE_BYTES);
+  assert.equal(
+    sent.filter((message) => message.jid === GROUP && message.payload?.image).length,
+    0,
+    'nothing may be reposted into the group',
+  );
+  assert.match(textOf(sent), /Message yourself/);
 });
 
 test('view-once reveal works in a group without replying to anything', async () => {
@@ -207,7 +225,7 @@ test('view-once reveal works in a group without replying to anything', async () 
 
   const media = mediaMessages(sent);
   assert.equal(media.length, 1, `expected the last group view-once, got: ${textOf(sent)}`);
-  assert.equal(media[0].jid, GROUP);
+  assert.equal(media[0].jid, SELF);
 });
 
 test('locked voice notes are revealed in groups as playable audio', async () => {
@@ -232,13 +250,13 @@ test('locked voice notes are revealed in groups as playable audio', async () => 
 
   const media = mediaMessages(sent);
   assert.equal(media.length, 1, `expected one revealed voice note, got: ${textOf(sent)}`);
-  assert.equal(media[0].jid, GROUP);
+  assert.equal(media[0].jid, SELF);
   assert.deepEqual(media[0].payload.audio, AUDIO_BYTES);
   assert.equal(media[0].payload.ptt, true);
   assert.match(String(media[0].payload.mimetype), /audio\/ogg/);
 });
 
-test('a legacy context that passes the sender as fromJid still reveals into the group', async () => {
+test('a legacy context that passes the sender as fromJid still finds the media', async () => {
   const sessionId = uniqueSession('group-legacy');
   const { socket, sent } = createSocket();
   viewOnceInternals.download = async () => IMAGE_BYTES;
@@ -259,10 +277,10 @@ test('a legacy context that passes the sender as fromJid still reveals into the 
 
   const media = mediaMessages(sent);
   assert.equal(media.length, 1, `expected a reveal, got: ${textOf(sent)}`);
-  assert.equal(media[0].jid, GROUP, 'must follow the chat, not the context sender');
+  assert.equal(media[0].jid, SELF, 'must follow the chat, not the context sender');
 });
 
-test('auto view-once reveals in groups too', async () => {
+test('auto view-once delivers to "Message yourself" and stays silent in the group', async () => {
   const sessionId = uniqueSession('group-auto');
   const { socket, sent } = createSocket();
   viewOnceInternals.download = async () => IMAGE_BYTES;
@@ -273,8 +291,13 @@ test('auto view-once reveals in groups too', async () => {
 
   const media = mediaMessages(sent);
   assert.equal(media.length, 1, `expected automatic reveal, got: ${textOf(sent)}`);
-  assert.equal(media[0].jid, GROUP);
+  assert.equal(media[0].jid, SELF);
   assert.deepEqual(media[0].payload.image, IMAGE_BYTES);
+  assert.equal(
+    sent.filter((message) => message.jid === GROUP).length,
+    0,
+    'automatic saving must not post anything into the group',
+  );
 });
 
 test('direct messages keep working after the group fix', async () => {
@@ -298,5 +321,29 @@ test('direct messages keep working after the group fix', async () => {
 
   const media = mediaMessages(sent);
   assert.equal(media.length, 1, `expected DM reveal, got: ${textOf(sent)}`);
-  assert.equal(media[0].jid, DM);
+  assert.equal(media[0].jid, SELF, 'even in a DM, media is kept in "Message yourself"');
+  assert.equal(
+    sent.filter((message) => message.jid === DM && message.payload?.image).length,
+    0,
+    'the sender must not receive their own view-once back',
+  );
+});
+
+test('without a known self JID, saved media falls back to the source chat', async () => {
+  const sessionId = uniqueSession('no-self');
+  const { socket, sent } = createSocket();
+  socket.user = undefined;
+  viewOnceInternals.download = async () => IMAGE_BYTES;
+
+  const original = viewOnceMessage({ chatId: GROUP, id: `noself-${sessionId}` });
+  await handleViewOnce(original, socket, sessionId, { auto: false });
+
+  await vvCommand.handler(
+    commandContext({ socket, sessionId, chatId: GROUP, id: `cmd-${sessionId}` }),
+    [],
+  );
+
+  const media = mediaMessages(sent);
+  assert.equal(media.length, 1, `expected a reveal, got: ${textOf(sent)}`);
+  assert.equal(media[0].jid, GROUP);
 });

@@ -4,6 +4,7 @@ import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 import fs from 'fs';
 import path from 'path';
 import { log } from '../../utils/logger.js';
+import { selfChatJid } from '../../utils/chatTarget.js';
 import { isAutoViewOnceEnabled } from '../../services/viewOnceSettings.js';
 
 // Keep captured media under data/ so a single persistent volume covers
@@ -609,7 +610,7 @@ const vvCmd: CommandModule = {
   config: {
     name: 'vv',
     aliases: ['viewonce'],
-    description: 'Save view once media',
+    description: 'Save view once media to your Message yourself chat',
     usage: '.vv (reply to a view once message)',
     category: 'tools',
   },
@@ -618,6 +619,9 @@ const vvCmd: CommandModule = {
     // group in groups; `fromJid` is the fallback for synthetic contexts.
     const sourceChatId = context.message.key?.remoteJid || context.fromJid;
     const chatId = sourceChatId;
+    // Recovered media always goes to the bot's own "Message yourself" chat, so
+    // a view-once the sender meant to be private is never reposted to a group.
+    const deliveryJid = selfChatJid(context.socket) || chatId;
     const contextInfo = getContextInfo(context.message.message);
     const quotedMessage = contextInfo?.quotedMessage;
     const sessionId = context.sessionId;
@@ -710,6 +714,7 @@ const vvCmd: CommandModule = {
       await context.socket.sendMessage(chatId, {
         text:
           'Reply to a view once message with *.vv* to save it.\n\n' +
+          'Saved media is sent to your “Message yourself” chat.\n' +
           'Or turn on automatic saving with *.autovv on*',
       });
       return;
@@ -734,7 +739,7 @@ const vvCmd: CommandModule = {
 
         await sendMedia(
           context.socket,
-          chatId,
+          deliveryJid,
           buffer,
           candidate.mediaType,
           candidate.mediaType === 'audio'
@@ -742,6 +747,12 @@ const vvCmd: CommandModule = {
             : `✅ View once ${candidate.mediaType} saved!`,
           getMediaNode(candidate.message?.message)?.node?.mimetype,
         );
+
+        if (deliveryJid !== chatId) {
+          await context.socket.sendMessage(chatId, {
+            text: '📥 Saved to your “Message yourself” chat.',
+          });
+        }
         return;
       } catch (e) {
         lastError = e;
@@ -872,9 +883,13 @@ export async function handleViewOnce(
     // Small human-like pause before revealing the media.
     await new Promise((r) => setTimeout(r, 600 + Math.random() * 900));
 
+    // Same rule as `.vv`: the recovered media is delivered privately to the
+    // bot's own "Message yourself" chat, never back into the source chat.
+    const deliveryJid = selfChatJid(socket) || chatId;
+
     await sendMedia(
       socket,
-      chatId,
+      deliveryJid,
       mediaBuffer,
       media.mediaType,
       media.mediaType === 'audio'
@@ -884,7 +899,7 @@ export async function handleViewOnce(
     );
 
     log.info(
-      `🔓 [${sessionId}] Auto-saved view-once ${media.mediaType} in ${chatId.split('@')[0]}`,
+      `🔓 [${sessionId}] Auto-saved view-once ${media.mediaType} from ${chatId.split('@')[0]} to ${deliveryJid.split('@')[0]}`,
     );
   } catch (e) {
     log.error('View Once Handler Error:', e as object);
