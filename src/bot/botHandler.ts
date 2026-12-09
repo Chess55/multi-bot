@@ -15,6 +15,7 @@ import { validateMessage, validateJid } from '../utils/messageValidator.js';
 import { rateLimiter } from '../utils/rateLimiter.js';
 import { log } from '../utils/logger.js';
 import { resolveChatJid } from '../utils/chatTarget.js';
+import { detectMessageType } from '../utils/messageType.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
 import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
@@ -167,9 +168,7 @@ export class BotHandler {
     const fromMe = msg.key?.fromMe;
     const participant = msg.key?.participant;
     const isGroup = from?.endsWith('@g.us');
-    const type = !!chatMessage
-      ? (Object.keys(chatMessage!).filter((v, i) => v !== 'messageContextInfo')[0] as MessageType)
-      : null;
+    const type = detectMessageType(chatMessage as Record<string, unknown> | null) as MessageType | null;
     const body =
       msg.message?.conversation ||
       msg.message?.imageMessage?.caption ||

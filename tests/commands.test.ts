@@ -7,6 +7,8 @@ import test, { after } from 'node:test';
 import type { CommandModule } from '../src/types/index.js';
 import { extractViewOnceMedia } from '../src/plugins/basic/viewOnce.js';
 import { planSearchSources } from '../src/plugins/media/music.js';
+import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js';
+import { detectMessageType } from '../src/utils/messageType.js';
 import { classifyYtDlpFailure, describeYtDlpFailure } from '../src/utils/ytdlp.js';
 
 // The settings commands write into data/*.json. Snapshot those files so a test
@@ -304,6 +306,48 @@ test('a pasted link is used directly instead of searching', () => {
   assert.deepEqual(plans, [
     { source: 'url', target: 'https://soundcloud.com/empire/black-sherif-empire-run' },
   ]);
+});
+
+test('a command bundled with a sender-key distribution node is still a command', () => {
+  // The exact shape WhatsApp delivered for a .vv sent in a group: the sender
+  // key node comes first, so "first key wins" reported no command at all.
+  const incoming = {
+    senderKeyDistributionMessage: { groupId: '120363426848740152@g.us' },
+    extendedTextMessage: { text: '.vv' },
+  };
+  assert.equal(detectMessageType(incoming), 'extendedTextMessage');
+
+  assert.equal(
+    detectMessageType({ messageContextInfo: {}, imageMessage: { caption: '' } }),
+    'imageMessage',
+  );
+  assert.equal(detectMessageType({ senderKeyDistributionMessage: {} }), 'senderKeyDistributionMessage');
+  assert.equal(detectMessageType({}), null);
+  assert.equal(detectMessageType(null), null);
+});
+
+test('anti-delete caches group messages that arrive with a sender-key node', () => {
+  const chatJid = '120363000000000009@g.us';
+  const message = {
+    key: {
+      remoteJid: chatJid,
+      id: 'anti-skdm-1',
+      participant: '233500000009@s.whatsapp.net',
+      fromMe: false,
+    },
+    message: {
+      senderKeyDistributionMessage: { groupId: chatJid },
+      extendedTextMessage: { text: 'this later gets deleted' },
+    },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    pushName: 'Tester',
+  };
+
+  const cached = cacheMessage('anti-skdm-test', message as any);
+  assert.ok(cached, 'message with a bundled sender-key node must still be cached');
+  assert.equal(cached.type, 'extendedTextMessage');
+  assert.equal(cached.text, 'this later gets deleted');
+  assert.equal(getCachedMessage('anti-skdm-test', chatJid, 'anti-skdm-1')?.type, 'extendedTextMessage');
 });
 
 test('download failures are explained to the user, not dumped raw', () => {
