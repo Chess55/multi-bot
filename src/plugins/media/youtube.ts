@@ -2,6 +2,11 @@ import type { CommandModule, CommandContext } from '../../types/index.js';
 import { youtubeDl, type Flags } from 'youtube-dl-exec';
 import { promises as fs } from 'fs';
 import path from 'path';
+import {
+  describeYtDlpFailure,
+  withCookies,
+} from '../../utils/ytdlp.js';
+import { downloadMusicQuery } from './music.js';
 
 interface YoutubeDlOutput {
   id?: string;
@@ -98,12 +103,12 @@ const downloadMedia = async (context: CommandContext, url: string, format: 'vide
   await fs.mkdir(tempDir, { recursive: true });
 
   // Step 1: Get video info first (no download)
-  const infoOptions: Flags = {
+  const infoOptions: Flags = withCookies({
     noWarnings: true,
     noCheckCertificates: true,
     preferFreeFormats: true,
     dumpJson: true,
-  };
+  });
 
   const info = await youtubeDl(url, infoOptions, { cwd: tempDir }) as YoutubeDlOutput;
 
@@ -112,12 +117,12 @@ const downloadMedia = async (context: CommandContext, url: string, format: 'vide
   }
 
   // Step 2: Download with specific format
-  const downloadFlags: Flags = {
+  const downloadFlags: Flags = withCookies({
     noWarnings: true,
     noCheckCertificates: true,
     preferFreeFormats: true,
     output: path.join(tempDir, `${info.id || 'video'}.%(ext)s`),
-  };
+  });
 
   if (format === 'audio') {
     downloadFlags.extractAudio = true;
@@ -219,6 +224,13 @@ const youtubeCommand: CommandModule = {
       return;
     }
 
+    // `.play` is the "just give me the song" alias: download audio directly
+    // instead of showing quality buttons (which need a second tap).
+    if (context.simplified?.command?.toLowerCase() === 'play') {
+      await downloadMusicQuery(context, filteredArgs.join(' '), asDocument);
+      return;
+    }
+
     // Detect if first arg is a URL or a search query
     const isUrl = /^https?:\/\//i.test(firstArg);
 
@@ -233,7 +245,7 @@ const youtubeCommand: CommandModule = {
         const tempDir = path.join(process.cwd(), 'temp');
         await fs.mkdir(tempDir, { recursive: true });
 
-        const searchOptions: Flags = {
+        const searchOptions: Flags = withCookies({
           noWarnings: true,
           noCheckCertificates: true,
           preferFreeFormats: true,
@@ -241,7 +253,7 @@ const youtubeCommand: CommandModule = {
           simulate: true,
           skipDownload: true,
           defaultSearch: 'ytsearch1',
-        };
+        });
 
         const output = await youtubeDl(query, searchOptions, { cwd: tempDir }) as YoutubeDlOutput;
 
@@ -273,7 +285,7 @@ const youtubeCommand: CommandModule = {
       } catch (error: unknown) {
         console.error('YouTube search error:', error);
         await context.socket.sendMessage(context.fromJid, {
-          text: '❌ Failed to search for the song. Please try again with a different query.',
+          text: `❌ ${describeYtDlpFailure(error)}`,
         });
       }
       return;
@@ -288,14 +300,14 @@ const youtubeCommand: CommandModule = {
         const tempDir = path.join(process.cwd(), 'temp');
         await fs.mkdir(tempDir, { recursive: true });
 
-        const infoOptions: Flags = {
+        const infoOptions: Flags = withCookies({
           noWarnings: true,
           noCheckCertificates: true,
           preferFreeFormats: true,
           printJson: true,
           simulate: true,
           skipDownload: true,
-        };
+        });
 
         const output = await youtubeDl(url, infoOptions, { cwd: tempDir }) as YoutubeDlOutput;
 
@@ -321,7 +333,7 @@ const youtubeCommand: CommandModule = {
       } catch (error) {
         console.error('Error getting video info:', error);
         await context.socket.sendMessage(context.fromJid, {
-          text: '❌ Failed to get video info. Please check the URL and try again.',
+          text: `❌ ${describeYtDlpFailure(error)}`,
         });
       }
       return;
@@ -339,24 +351,8 @@ const youtubeCommand: CommandModule = {
       await downloadMedia(context, url, format, quality, asDocument);
     } catch (error: unknown) {
       console.error('YouTube download error:', error);
-
-      let errorMessage = '❌ Failed to download YouTube media.';
-
-      if (error && typeof error === 'object' && 'stderr' in error) {
-        const stderr = (error as { stderr: string }).stderr;
-        if (stderr.includes('Video unavailable')) {
-          errorMessage = '❌ This video is unavailable or has been removed.';
-        } else if (stderr.includes('Private video')) {
-          errorMessage = '❌ This is a private video.';
-        } else if (stderr.includes('This video is not available')) {
-          errorMessage = '❌ This video is not available in your region.';
-        } else if (stderr.includes('Unsupported URL')) {
-          errorMessage = '❌ Unsupported YouTube URL format.';
-        }
-      }
-
       await context.socket.sendMessage(context.fromJid, {
-        text: `${errorMessage}\n\nPlease check the URL and try again.`,
+        text: `❌ ${describeYtDlpFailure(error)}`,
       });
     }
   },

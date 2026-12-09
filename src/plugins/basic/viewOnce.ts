@@ -348,6 +348,16 @@ function downloadBuffer(socket: WASocket, message: WAMessage): Promise<Buffer> {
   return downloadWithFallback(message, extra);
 }
 
+type MediaDownloader = (socket: WASocket, message: WAMessage) => Promise<Buffer>;
+
+/**
+ * Test seam. Media downloads go through this object so the group/DM behaviour
+ * of `.vv` can be exercised without a WhatsApp connection.
+ */
+export const viewOnceInternals: { download: MediaDownloader } = {
+  download: downloadBuffer,
+};
+
 /** Extract the raw media node (`imageMessage` / `videoMessage` / `audioMessage`). */
 function getMediaNode(content: any): { node: any; mediaType: MediaType } | null {
   const inner = unwrapViewOnce(content);
@@ -445,7 +455,7 @@ async function resolveStoredBuffer(
     return stored.buffer;
   }
 
-  const buffer = await downloadBuffer(socket, stored.message);
+  const buffer = await viewOnceInternals.download(socket, stored.message);
   stored.buffer = buffer;
   if (!stored.filepath) {
     stored.filepath = writeToDisk(
@@ -604,8 +614,10 @@ const vvCmd: CommandModule = {
     category: 'tools',
   },
   handler: async function (context, _args: string[]): Promise<void> {
-    const chatId = context.fromJid;
-    const sourceChatId = context.message.key?.remoteJid || chatId;
+    // The reply must land in the chat the command came from. `remoteJid` is the
+    // group in groups; `fromJid` is the fallback for synthetic contexts.
+    const sourceChatId = context.message.key?.remoteJid || context.fromJid;
+    const chatId = sourceChatId;
     const contextInfo = getContextInfo(context.message.message);
     const quotedMessage = contextInfo?.quotedMessage;
     const sessionId = context.sessionId;
@@ -713,7 +725,7 @@ const vvCmd: CommandModule = {
           ? candidate.buffer
           : candidate.stored
             ? await resolveStoredBuffer(context.socket, candidate.stored)
-            : await downloadBuffer(context.socket, candidate.message!);
+            : await viewOnceInternals.download(context.socket, candidate.message!);
 
         if (!candidate.stored && !candidate.buffer) {
           // Keep a copy on disk so a retry does not depend on WhatsApp again.
@@ -800,7 +812,7 @@ export async function handleViewOnce(
     let buffer: Buffer | undefined;
     let filepath: string | undefined;
     try {
-      buffer = await downloadBuffer(socket, mediaMessage);
+      buffer = await viewOnceInternals.download(socket, mediaMessage);
       filepath = writeToDisk(sessionId, messageId, buffer, media.mediaType);
     } catch (err) {
       log.warn(
@@ -813,7 +825,7 @@ export async function handleViewOnce(
       const copy = findSenderCopy(sessionId, chatId, senderOf(msg), media.mediaType);
       if (copy) {
         try {
-          buffer = await downloadBuffer(socket, copy.message);
+          buffer = await viewOnceInternals.download(socket, copy.message);
           filepath = writeToDisk(sessionId, messageId, buffer, media.mediaType);
           log.info(
             `[ViewOnce] [${sessionId}] Recovered view-once ${media.mediaType} from sender copy (${chatId.split('@')[0]})`,

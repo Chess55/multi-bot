@@ -2,6 +2,17 @@ import type { CommandModule, CommandContext } from '../../types/index.js';
 import { youtubeDl, type Flags } from 'youtube-dl-exec';
 import { promises as fs } from 'fs';
 import path from 'path';
+import { log } from '../../utils/logger.js';
+import {
+  BASE_FLAGS,
+  classifyYtDlpFailure,
+  describeFailureKind,
+  describeYtDlpFailure,
+  errorText,
+  isYoutubeBlock,
+  sweepOldAudio,
+  withCookies,
+} from '../../utils/ytdlp.js';
 
 interface YoutubeDlOutput {
   id?: string;
@@ -11,9 +22,30 @@ interface YoutubeDlOutput {
   view_count?: number;
   upload_date?: string;
   webpage_url?: string;
+  url?: string;
+  entries?: YoutubeDlOutput[];
+}
+
+type Source = 'youtube' | 'soundcloud' | 'url';
+
+interface SearchPlan {
+  source: Source;
+  target: string;
+}
+
+interface Track {
+  source: Source;
+  id?: string;
+  title: string;
+  uploader?: string;
+  duration?: number;
+  view_count?: number;
+  upload_date?: string;
+  webpage_url: string;
 }
 
 const AUDIO_MIME = 'audio/mpeg';
+const SOUNDCLOUD_CANDIDATES = 5;
 
 function formatDuration(seconds?: number): string {
   if (!seconds) return 'N/A';
@@ -30,66 +62,149 @@ function formatViews(views?: number): string {
 }
 
 function formatUploadDate(date?: string): string {
-  if (!date) return 'N/A';
-  const year = date.substring(0, 4);
-  const month = date.substring(4, 6);
-  const day = date.substring(6, 8);
-  return `${day}-${month}-${year}`;
+  if (!date || date.length < 8) return 'N/A';
+  return `${date.substring(6, 8)}-${date.substring(4, 6)}-${date.substring(0, 4)}`;
 }
 
 function safeFileName(value: string): string {
-  return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'audio';
+  return value.replace(/[\\/:*?"<>\u0000-\u001f]/g, '_').slice(0, 120) || 'audio';
 }
 
-function isYouTubeUrl(value: string): boolean {
-  return /^(https?:\/\/)?(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(value);
+export function isSupportedUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value.trim());
+}
+
+/**
+ * Sources to try, in order. YouTube gives the exact song, but its datacenter
+ * block means SoundCloud is the reliable fallback (queries its top 5 hits).
+ */
+export function planSearchSources(query: string): SearchPlan[] {
+  const trimmed = query.trim();
+  if (isSupportedUrl(trimmed)) return [{ source: 'url', target: trimmed }];
+  return [
+    { source: 'youtube', target: `ytsearch1:${trimmed}` },
+    { source: 'soundcloud', target: `scsearch${SOUNDCLOUD_CANDIDATES}:${trimmed}` },
+  ];
 }
 
 const SEARCH_FLAGS: Flags = {
-  noWarnings: true,
-  noCheckCertificates: true,
+  ...BASE_FLAGS,
   preferFreeFormats: true,
   dumpJson: true,
   simulate: true,
   skipDownload: true,
-  defaultSearch: 'ytsearch1',
-  noPlaylist: true,
 };
 
 const AUDIO_FLAGS: Flags = {
-  noWarnings: true,
-  noCheckCertificates: true,
+  ...BASE_FLAGS,
   preferFreeFormats: true,
   extractAudio: true,
   audioFormat: 'mp3',
   audioQuality: 0,
-  noPlaylist: true,
   format: 'bestaudio/best',
 };
 
-async function searchTrack(query: string, cwd: string): Promise<YoutubeDlOutput> {
-  const target = isYouTubeUrl(query) ? query : `ytsearch1:${query}`;
-  return (await youtubeDl(target, SEARCH_FLAGS, { cwd })) as YoutubeDlOutput;
+function toTrack(source: Source, info: YoutubeDlOutput): Track | null {
+  if (!info?.title || !info.webpage_url) return null;
+  return {
+    source,
+    id: info.id,
+    title: info.title,
+    uploader: info.uploader,
+    duration: info.duration,
+    view_count: info.view_count,
+    upload_date: info.upload_date,
+    webpage_url: info.webpage_url,
+  };
 }
 
-function describeFailure(error: unknown): string {
-  const stderr =
-    error && typeof error === 'object' && 'stderr' in error
-      ? String((error as { stderr?: string }).stderr || '')
-      : '';
-  const message = (error as Error)?.message || '';
+/** Resolve a single YouTube/URL target to a track. */
+async function resolveDirect(plan: SearchPlan, cwd: string): Promise<Track> {
+  const info = (await youtubeDl(plan.target, withCookies(SEARCH_FLAGS), { cwd })) as YoutubeDlOutput;
+  const source: Source = plan.source === 'youtube' ? 'youtube' : 'url';
+  const track = toTrack(source, info);
+  if (!track) throw new Error('No track metadata returned');
+  return track;
+}
 
-  if (/Private video/i.test(stderr)) return 'This track is private.';
-  if (/Video unavailable|has been removed/i.test(stderr)) return 'This track is unavailable or was removed.';
-  if (/not available in your country|not available in your region/i.test(stderr)) {
-    return 'This track is not available in this region.';
+/**
+ * SoundCloud search returns DRM-protected tracks that only fail at extraction,
+ * so walk the top results and take the first one that actually resolves.
+ */
+async function resolveSoundCloud(plan: SearchPlan, cwd: string): Promise<Track> {
+  const listing = (await youtubeDl(
+    plan.target,
+    withCookies({ ...BASE_FLAGS, dumpSingleJson: true, flatPlaylist: true, simulate: true }),
+    { cwd },
+  )) as YoutubeDlOutput;
+
+  const entries = (listing.entries || []).filter((entry) => entry.url || entry.webpage_url);
+  if (!entries.length) throw new Error('No SoundCloud results');
+
+  let lastError: unknown = null;
+  for (const entry of entries.slice(0, SOUNDCLOUD_CANDIDATES)) {
+    const target = entry.webpage_url || entry.url!;
+    try {
+      const info = (await youtubeDl(target, withCookies(SEARCH_FLAGS), { cwd })) as YoutubeDlOutput;
+      const track = toTrack('soundcloud', { ...info, webpage_url: info.webpage_url || target });
+      if (track) return track;
+    } catch (error) {
+      lastError = error;
+      log.warn(`[music] SoundCloud candidate skipped: ${errorText(error).split('\n')[0]}`);
+    }
   }
-  if (/Unsupported URL/i.test(stderr)) return 'Unsupported link. Send a YouTube link or a song name.';
-  if (/ffmpeg|ffprobe/i.test(stderr + message)) {
-    return 'Audio conversion failed because ffmpeg is missing on the server.';
-  }
-  if (/timed? ?out|ETIMEDOUT/i.test(message)) return 'The download timed out. Please try again.';
-  return 'Could not download that track. Try another song or check the link.';
+
+  throw lastError || new Error('No playable SoundCloud result');
+}
+
+async function resolveTrack(plan: SearchPlan, cwd: string): Promise<Track> {
+  if (plan.source === 'soundcloud') return resolveSoundCloud(plan, cwd);
+  return resolveDirect(plan, cwd);
+}
+
+/**
+ * Seam for exercising a single source by hand (the automated suite stays
+ * offline). Useful when YouTube blocks the host and the SoundCloud fallback
+ * needs checking without waiting for a real block.
+ */
+export const musicInternals = { resolveTrack, downloadTrack };
+
+function sourceLabel(source: Source): string {
+  if (source === 'youtube') return 'YouTube';
+  if (source === 'soundcloud') return 'SoundCloud';
+  return 'Link';
+}
+
+function trackDetails(track: Track, sizeMb: number, elapsed: string): string {
+  const lines = [
+    `🎧 *${track.title}*`,
+    '',
+    `👤 ${track.uploader || 'Unknown artist'}`,
+    `⏱️ ${formatDuration(track.duration)}`,
+    `🌐 ${sourceLabel(track.source)}`,
+  ];
+  if (track.view_count) lines.push(`👁️ ${formatViews(track.view_count)} views`);
+  if (track.upload_date) lines.push(`📅 ${formatUploadDate(track.upload_date)}`);
+  lines.push(`📦 ${sizeMb.toFixed(2)} MB`, `⚡ ${elapsed}`);
+  return lines.join('\n');
+}
+
+async function downloadTrack(
+  track: Track,
+  tempDir: string,
+): Promise<{ filePath: string; size: number }> {
+  const baseName = safeFileName(`${track.title} [${track.id || 'audio'}]`);
+  const outputTemplate = path.join(tempDir, `${baseName}.%(ext)s`);
+
+  await youtubeDl(
+    track.webpage_url,
+    withCookies({ ...AUDIO_FLAGS, output: outputTemplate }),
+    { cwd: tempDir },
+  );
+
+  const filePath = path.join(tempDir, `${baseName}.mp3`);
+  const { size } = await fs.stat(filePath);
+  return { filePath, size };
 }
 
 async function downloadMusic(
@@ -98,89 +213,125 @@ async function downloadMusic(
   asDocument: boolean,
 ): Promise<void> {
   const startedAt = Date.now();
-  const tempDir = path.join(process.cwd(), 'temp');
+  const tempDir = path.join(process.cwd(), 'temp', 'music');
   await fs.mkdir(tempDir, { recursive: true });
+  await sweepOldAudio(tempDir);
 
-  const info = await searchTrack(query, tempDir);
-  if (!info?.title || !info.webpage_url) {
+  const plans = planSearchSources(query);
+  let lastError: unknown = null;
+  let youtubeBlocked = false;
+
+  for (let index = 0; index < plans.length; index += 1) {
+    const plan = plans[index];
+    const hasNext = index < plans.length - 1;
+
+    let track: Track;
+    try {
+      track = await resolveTrack(plan, tempDir);
+    } catch (error) {
+      lastError = error;
+      if (plan.source === 'youtube' && isYoutubeBlock(error)) {
+        youtubeBlocked = true;
+        if (hasNext) {
+          await context.socket.sendMessage(context.fromJid, {
+            text: '⚠️ YouTube is blocking this server right now — trying SoundCloud…',
+          });
+        }
+      }
+      continue;
+    }
+
     await context.socket.sendMessage(context.fromJid, {
-      text: `❌ No results found for "${query}".`,
+      text:
+        `🎵 *Found:* ${track.title}\n` +
+        `👤 ${track.uploader || 'Unknown artist'} · ${sourceLabel(track.source)}\n` +
+        `⏱️ ${formatDuration(track.duration)}\n\n` +
+        '⬇️ Downloading audio…',
     });
+
+    let filePath: string;
+    let size: number;
+    try {
+      ({ filePath, size } = await downloadTrack(track, tempDir));
+    } catch (error) {
+      lastError = error;
+      log.warn(`[music] ${track.source} download failed: ${errorText(error).split('\n')[0]}`);
+      if (hasNext) {
+        await context.socket.sendMessage(context.fromJid, {
+          text: '↪️ That source failed — trying the next one…',
+        });
+      }
+      continue;
+    }
+
+    const sizeMb = size / 1024 / 1024;
+    const sendAsDocument = asDocument || size > 16 * 1024 * 1024;
+    if (sendAsDocument && size > 2 * 1024 * 1024 * 1024) {
+      await fs.unlink(filePath).catch(() => {});
+      await context.socket.sendMessage(context.fromJid, {
+        text: `⚠️ That file is ${sizeMb.toFixed(1)} MB, above WhatsApp's 2 GB document limit.`,
+      });
+      return;
+    }
+
+    const elapsedMs = Date.now() - startedAt;
+    const elapsed = elapsedMs < 1000
+      ? `${elapsedMs}ms`
+      : `${(elapsedMs / 1000).toFixed(1)}s`;
+    const details = trackDetails(track, sizeMb, elapsed);
+
+    if (sendAsDocument) {
+      await context.socket.sendMessage(context.fromJid, {
+        document: { url: filePath },
+        mimetype: AUDIO_MIME,
+        fileName: `${safeFileName(track.title)}.mp3`,
+        caption: details,
+      });
+    } else {
+      // Audio bubbles don't render captions, so send metadata first.
+      await context.socket.sendMessage(context.fromJid, { text: details });
+      await context.socket.sendMessage(context.fromJid, {
+        audio: { url: filePath },
+        mimetype: AUDIO_MIME,
+        fileName: `${safeFileName(track.title)}.mp3`,
+        ptt: false,
+      });
+    }
+
+    setTimeout(() => {
+      void fs.unlink(filePath).catch(() => {});
+    }, 60_000);
     return;
   }
 
+  const kind = youtubeBlocked ? 'bot-check' : classifyYtDlpFailure(lastError);
   await context.socket.sendMessage(context.fromJid, {
-    text:
-      `🎵 *Found:* ${info.title}\n` +
-      `👤 ${info.uploader || 'Unknown artist'}\n` +
-      `⏱️ ${formatDuration(info.duration)}\n\n` +
-      '⬇️ Downloading audio…',
+    text: `❌ ${describeFailureKind(kind)}`,
   });
+}
 
-  const baseName = safeFileName(`${info.title} [${info.id || 'audio'}]`);
-  const outputTemplate = path.join(tempDir, `${baseName}.%(ext)s`);
-
-  await youtubeDl(
-    info.webpage_url,
-    { ...AUDIO_FLAGS, output: outputTemplate },
-    { cwd: tempDir },
-  );
-
-  const filePath = path.join(tempDir, `${baseName}.mp3`);
-  const stats = await fs.stat(filePath);
-  const sizeMb = stats.size / 1024 / 1024;
-
-  // WhatsApp rejects audio bubbles above ~16 MB; larger tracks go as a file.
-  const sendAsDocument = asDocument || stats.size > 16 * 1024 * 1024;
-  if (sendAsDocument && stats.size > 2 * 1024 * 1024 * 1024) {
-    await fs.unlink(filePath).catch(() => {});
+/** Shared by `.music` and `.play` (which downloads instead of showing buttons). */
+export async function downloadMusicQuery(
+  context: CommandContext,
+  query: string,
+  asDocument: boolean,
+): Promise<void> {
+  try {
+    await downloadMusic(context, query, asDocument);
+  } catch (error) {
+    log.error('[music] download failed:', error as object);
     await context.socket.sendMessage(context.fromJid, {
-      text: `⚠️ That file is ${sizeMb.toFixed(1)} MB, above WhatsApp's 2 GB document limit.`,
-    });
-    return;
-  }
-
-  const elapsedMs = Date.now() - startedAt;
-  const elapsed = elapsedMs < 1000 ? `${elapsedMs}ms` : `${(elapsedMs / 1000).toFixed(1)}s`;
-
-  const details =
-    `🎧 *${info.title}*\n\n` +
-    `👤 ${info.uploader || 'Unknown artist'}\n` +
-    `⏱️ ${formatDuration(info.duration)}\n` +
-    `👁️ ${formatViews(info.view_count)} views\n` +
-    `📅 ${formatUploadDate(info.upload_date)}\n` +
-    `📦 ${sizeMb.toFixed(2)} MB\n` +
-    `⚡ ${elapsed}`;
-
-  if (sendAsDocument) {
-    await context.socket.sendMessage(context.fromJid, {
-      document: { url: filePath },
-      mimetype: AUDIO_MIME,
-      fileName: `${safeFileName(info.title)}.mp3`,
-      caption: details,
-    });
-  } else {
-    // Audio bubbles don't show captions, so send the metadata first.
-    await context.socket.sendMessage(context.fromJid, { text: details });
-    await context.socket.sendMessage(context.fromJid, {
-      audio: { url: filePath },
-      mimetype: AUDIO_MIME,
-      fileName: `${safeFileName(info.title)}.mp3`,
-      ptt: false,
+      text: `❌ ${describeYtDlpFailure(error)}`,
     });
   }
-
-  setTimeout(() => {
-    void fs.unlink(filePath).catch(() => {});
-  }, 60_000);
 }
 
 const musicCommand: CommandModule = {
   config: {
     name: 'music',
     aliases: ['song', 'mp3', 'playmusic'],
-    description: 'Download a song as MP3 by name or YouTube link',
-    usage: '.music <song name or YouTube link> [--doc]',
+    description: 'Download a song as MP3 by name or YouTube/SoundCloud link',
+    usage: '.music <song name or link> [--doc]',
     category: 'media',
     cooldown: 5,
   },
@@ -192,7 +343,7 @@ const musicCommand: CommandModule = {
       await context.socket.sendMessage(context.fromJid, {
         text:
           '🎵 *Music downloader*\n\n' +
-          'Usage: `.music <song name or YouTube link>`\n\n' +
+          'Usage: `.music <song name or link>`\n\n' +
           'Examples:\n' +
           '• `.music Blinding Lights`\n' +
           '• `.music https://youtu.be/xxxx`\n' +
@@ -202,16 +353,10 @@ const musicCommand: CommandModule = {
     }
 
     await context.socket.sendMessage(context.fromJid, {
-      text: isYouTubeUrl(query) ? '🔗 Preparing your link…' : `🔎 Searching for “${query}”…`,
+      text: isSupportedUrl(query) ? '🔗 Preparing your link…' : `🔎 Searching for “${query}”…`,
     });
 
-    try {
-      await downloadMusic(context, query, asDocument);
-    } catch (error) {
-      const reason = describeFailure(error);
-      console.error('[music] download failed:', error);
-      await context.socket.sendMessage(context.fromJid, { text: `❌ ${reason}` });
-    }
+    await downloadMusicQuery(context, query, asDocument);
   },
 };
 

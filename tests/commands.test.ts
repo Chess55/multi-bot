@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 import test, { after } from 'node:test';
 import type { CommandModule } from '../src/types/index.js';
 import { extractViewOnceMedia } from '../src/plugins/basic/viewOnce.js';
+import { planSearchSources } from '../src/plugins/media/music.js';
+import { classifyYtDlpFailure, describeYtDlpFailure } from '../src/utils/ytdlp.js';
 
 // The settings commands write into data/*.json. Snapshot those files so a test
 // run never leaves the repository dirty, then restore them when the file ends.
@@ -288,4 +290,34 @@ test('music command is registered with song aliases', () => {
   assert.ok(music);
   assert.deepEqual(music.module.config.aliases, ['song', 'mp3', 'playmusic']);
   assert.equal(music.module.config.category, 'media');
+});
+
+test('music searches YouTube first and falls back to SoundCloud', () => {
+  const plans = planSearchSources('black sherif Frontline');
+  assert.deepEqual(plans.map((plan) => plan.source), ['youtube', 'soundcloud']);
+  assert.equal(plans[0].target, 'ytsearch1:black sherif Frontline');
+  assert.equal(plans[1].target, 'scsearch5:black sherif Frontline');
+});
+
+test('a pasted link is used directly instead of searching', () => {
+  const plans = planSearchSources('  https://soundcloud.com/empire/black-sherif-empire-run  ');
+  assert.deepEqual(plans, [
+    { source: 'url', target: 'https://soundcloud.com/empire/black-sherif-empire-run' },
+  ]);
+});
+
+test('download failures are explained to the user, not dumped raw', () => {
+  const botCheck = new Error(
+    "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser",
+  );
+  assert.equal(classifyYtDlpFailure(botCheck), 'bot-check');
+  assert.match(describeYtDlpFailure(botCheck), /YouTube is blocking downloads/);
+
+  const drm = { stderr: 'ERROR: [soundcloud] 123: This video is DRM protected' };
+  assert.equal(classifyYtDlpFailure(drm), 'drm');
+  assert.match(describeYtDlpFailure(drm), /DRM-protected/);
+
+  assert.equal(classifyYtDlpFailure({ stderr: 'ERROR: Private video' }), 'private');
+  assert.equal(classifyYtDlpFailure(new Error('Unsupported URL: nope')), 'unsupported');
+  assert.match(describeYtDlpFailure(new Error('something odd')), /Could not download that track/);
 });

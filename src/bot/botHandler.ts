@@ -14,6 +14,7 @@ import { stripToolCallArtifacts } from '../utils/toolCallFilter.js';
 import { validateMessage, validateJid } from '../utils/messageValidator.js';
 import { rateLimiter } from '../utils/rateLimiter.js';
 import { log } from '../utils/logger.js';
+import { resolveChatJid } from '../utils/chatTarget.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
 import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
@@ -1116,7 +1117,8 @@ export class BotHandler {
         const context = {
           socket: this.socket,
           sessionId: this.sessionId,
-          fromJid: simplified.user_id || from,
+          // Reply to the chat (group JID in groups), not to the participant.
+          fromJid: resolveChatJid(simplified) || from,
           fromMe: simplified.fromMe ?? false,
           pushName: simplified.pushName ?? undefined,
           messageTimestamp: simplified.messageTimeStamp ? Number(simplified.messageTimeStamp) : undefined,
