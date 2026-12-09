@@ -203,11 +203,10 @@ test('view-once reveal works in a group when replying to the locked photo', asyn
   assert.equal(media[0].jid, SELF, 'saved media must go to "Message yourself", not the group');
   assert.deepEqual(media[0].payload.image, IMAGE_BYTES);
   assert.equal(
-    sent.filter((message) => message.jid === GROUP && message.payload?.image).length,
+    sent.filter((message) => message.jid === GROUP).length,
     0,
-    'nothing may be reposted into the group',
+    'saving must be completely silent in the group',
   );
-  assert.match(textOf(sent), /Message yourself/);
 });
 
 test('view-once reveal works in a group without replying to anything', async () => {
@@ -254,6 +253,11 @@ test('locked voice notes are revealed in groups as playable audio', async () => 
   assert.deepEqual(media[0].payload.audio, AUDIO_BYTES);
   assert.equal(media[0].payload.ptt, true);
   assert.match(String(media[0].payload.mimetype), /audio\/ogg/);
+  assert.equal(
+    sent.filter((message) => message.payload?.text).length,
+    0,
+    'the reveal adds no status/caption text',
+  );
 });
 
 test('a legacy context that passes the sender as fromJid still finds the media', async () => {
@@ -298,6 +302,11 @@ test('auto view-once delivers to "Message yourself" and stays silent in the grou
     0,
     'automatic saving must not post anything into the group',
   );
+  assert.equal(
+    sent.filter((message) => message.payload?.text).length,
+    0,
+    'automatic saving adds no status text anywhere',
+  );
 });
 
 test('direct messages keep working after the group fix', async () => {
@@ -323,9 +332,9 @@ test('direct messages keep working after the group fix', async () => {
   assert.equal(media.length, 1, `expected DM reveal, got: ${textOf(sent)}`);
   assert.equal(media[0].jid, SELF, 'even in a DM, media is kept in "Message yourself"');
   assert.equal(
-    sent.filter((message) => message.jid === DM && message.payload?.image).length,
+    sent.filter((message) => message.jid === DM).length,
     0,
-    'the sender must not receive their own view-once back',
+    'the sender gets neither their media back nor a status message',
   );
 });
 

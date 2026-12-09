@@ -478,12 +478,12 @@ async function sendMedia(
   mimetype?: string,
 ): Promise<void> {
   if (mediaType === 'image') {
-    await socket.sendMessage(chatId, { image: buffer, caption });
+    await socket.sendMessage(chatId, caption ? { image: buffer, caption } : { image: buffer });
     return;
   }
 
   if (mediaType === 'video') {
-    await socket.sendMessage(chatId, { video: buffer, caption });
+    await socket.sendMessage(chatId, caption ? { video: buffer, caption } : { video: buffer });
     return;
   }
 
@@ -720,8 +720,6 @@ const vvCmd: CommandModule = {
       return;
     }
 
-    await context.socket.sendMessage(chatId, { text: '⏳ Saving media...' });
-
     let lastError: unknown = null;
     let lastCandidate: Candidate | null = null;
     for (const candidate of candidates) {
@@ -742,17 +740,10 @@ const vvCmd: CommandModule = {
           deliveryJid,
           buffer,
           candidate.mediaType,
-          candidate.mediaType === 'audio'
-            ? '✅ View-once voice note saved!'
-            : `✅ View once ${candidate.mediaType} saved!`,
+          '',
           getMediaNode(candidate.message?.message)?.node?.mimetype,
         );
 
-        if (deliveryJid !== chatId) {
-          await context.socket.sendMessage(chatId, {
-            text: '📥 Saved to your “Message yourself” chat.',
-          });
-        }
         return;
       } catch (e) {
         lastError = e;
@@ -892,9 +883,7 @@ export async function handleViewOnce(
       deliveryJid,
       mediaBuffer,
       media.mediaType,
-      media.mediaType === 'audio'
-        ? '🔓 *View-once voice note*\n\nSaved automatically.'
-        : `🔓 *View-once ${media.mediaType}*\n\nSaved automatically.`,
+      '',
       getMediaNode(media.message)?.node?.mimetype,
     );
 
