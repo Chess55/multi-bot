@@ -83,6 +83,9 @@ const helpCommand: CommandModule = {
         if (cmd.config.ownerOnly && !isOwnerUser) {
           continue;
         }
+        if (cmd.config.hidden) {
+          continue;
+        }
 
         const category = cmd.config.category || 'general';
         if (!categories.has(category)) {

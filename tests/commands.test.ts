@@ -254,6 +254,10 @@ test('the full help menu lists every public command exactly once', async () => {
   for (const { file, module } of commands) {
     if (module.config.ownerOnly) continue; // hidden from non-owner menus by design
     const mentions = text.split(`\`.${module.config.name}\``).length - 1;
+    if (module.config.hidden) {
+      assert.equal(mentions, 0, `${file}: ${module.config.name} is hidden and must not be listed`);
+      continue;
+    }
     assert.equal(
       mentions,
       1,
@@ -263,6 +267,21 @@ test('the full help menu lists every public command exactly once', async () => {
 
   assert.ok(text.includes('`.music`'), 'music missing from menu');
   assert.ok(text.includes('`.vv`'), 'vv missing from menu');
+});
+
+test('.jenny sends a sweet note with love emojis and stays out of the menu', async () => {
+  const entry = byName.get('jenny');
+  assert.ok(entry, '.jenny must exist');
+  assert.equal(entry.module.config.hidden, true, '.jenny must be hidden from the menu');
+
+  const { sent, context } = createHarness('test-jenny');
+  await entry.module.handler(context, []);
+
+  assert.equal(sent.length, 1, 'exactly one message is sent');
+  assert.equal(sent[0].jid, context.fromJid);
+  const text = String(sent[0].payload?.text || '');
+  assert.match(text, /Jenny/);
+  assert.match(text, /[💖❤️🌹💕💘🥰😘💞💝💐]/u, 'the note must carry love emojis');
 });
 
 test('view-once extraction recognises photos, videos and locked voice notes', () => {
