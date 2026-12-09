@@ -8,7 +8,9 @@ import type { CommandModule } from '../src/types/index.js';
 import { extractViewOnceMedia } from '../src/plugins/basic/viewOnce.js';
 import { planSearchSources } from '../src/plugins/media/music.js';
 import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js';
+import { formatDeletedReport } from '../src/services/deletedMessages.js';
 import { detectMessageType } from '../src/utils/messageType.js';
+import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../src/utils/jid.js';
 import { classifyYtDlpFailure, describeYtDlpFailure } from '../src/utils/ytdlp.js';
 
 // The settings commands write into data/*.json. Snapshot those files so a test
@@ -348,6 +350,80 @@ test('anti-delete caches group messages that arrive with a sender-key node', () 
   assert.equal(cached.type, 'extendedTextMessage');
   assert.equal(cached.text, 'this later gets deleted');
   assert.equal(getCachedMessage('anti-skdm-test', chatJid, 'anti-skdm-1')?.type, 'extendedTextMessage');
+});
+
+test('deleted-message details identify people by phone number, never by privacy id', () => {
+  const lid = '81501987332185@lid';
+  const pn = '233505746530@s.whatsapp.net';
+
+  // WhatsApp puts the phone JID in the alternate field...
+  assert.equal(
+    senderJidFromKey({ remoteJid: '120363000000000009@g.us', participant: lid, participantAlt: pn }),
+    pn,
+  );
+  assert.equal(senderJidFromKey({ remoteJid: lid, remoteJidAlt: pn }), pn);
+  // ...but old records and some clients only have the LID.
+  assert.equal(senderJidFromKey({ remoteJid: '120363000000000009@g.us', participant: lid }), lid);
+
+  assert.equal(isLidJid(lid), true);
+  assert.equal(isLidJid(pn), false);
+  assert.equal(phoneNumberFrom(pn), '233505746530');
+  assert.equal(phoneNumberFrom('233505746530:12@s.whatsapp.net'), '233505746530');
+  assert.equal(phoneNumberFrom(lid), null, 'a LID must never be shown as a phone number');
+  assert.equal(phoneNumberFrom('120363000000000009@g.us'), null);
+
+  const report = formatDeletedReport({
+    sessionId: 's',
+    chatJid: '120363000000000009@g.us',
+    chatName: 'STUDY GROUP',
+    messageId: 'm',
+    senderJid: pn,
+    senderName: 'Maxmilian',
+    type: 'extendedTextMessage',
+    text: 'hello',
+    sentAt: 1_796_784_000,
+    deletedAt: 1_796_784_100_000,
+  });
+  assert.match(report, /📱 \*Number:\* 233505746530/);
+  assert.doesNotMatch(report, /81501987332185/);
+
+  // A record that only knows the LID must not invent a phone number.
+  const legacy = formatDeletedReport({
+    sessionId: 's',
+    chatJid: '120363000000000009@g.us',
+    chatName: 'STUDY GROUP',
+    messageId: 'm2',
+    senderJid: lid,
+    senderName: 'Maxmilian',
+    deletedByJid: lid,
+    type: 'conversation',
+    text: 'hi',
+    sentAt: 1_796_784_000,
+    deletedAt: 1_796_784_100_000,
+  });
+  assert.doesNotMatch(legacy, /81501987332185/);
+  assert.doesNotMatch(legacy, /\*Number:\*/);
+  assert.doesNotMatch(legacy, /Deleted by/);
+});
+
+test('anti-delete caches the phone JID from a LID-addressed group message', () => {
+  const chatJid = '120363000000000010@g.us';
+  const message = {
+    key: {
+      remoteJid: chatJid,
+      id: 'lid-sender-1',
+      participant: '81501987332185@lid',
+      participantAlt: '233505746530@s.whatsapp.net',
+      fromMe: false,
+    },
+    message: { conversation: 'deleted later' },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    pushName: 'Maxmilian',
+  };
+
+  const cached = cacheMessage('lid-sender-test', message as any);
+  assert.ok(cached);
+  assert.equal(cached.senderJid, '233505746530@s.whatsapp.net');
 });
 
 test('download failures are explained to the user, not dumped raw', () => {

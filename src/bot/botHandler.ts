@@ -16,6 +16,7 @@ import { rateLimiter } from '../utils/rateLimiter.js';
 import { log } from '../utils/logger.js';
 import { resolveChatJid } from '../utils/chatTarget.js';
 import { detectMessageType } from '../utils/messageType.js';
+import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../utils/jid.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
 import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
@@ -378,7 +379,7 @@ export class BotHandler {
           void this.handleMessageRevoke({
             chatJid: message.key?.remoteJid || '',
             messageId: protocol.key.id,
-            actorJid: message.key?.participant || message.key?.remoteJid || undefined,
+            actorJid: senderJidFromKey(message.key),
             actorFromMe: !!message.key?.fromMe,
           }).catch((err) =>
             log.error(`[${this.sessionId}] ❌ Anti-delete failed:`, err as object),
@@ -707,7 +708,7 @@ export class BotHandler {
     await this.handleMessageRevoke({
       chatJid,
       messageId,
-      actorJid: update.key?.participant || update.key?.remoteJid || undefined,
+      actorJid: senderJidFromKey(update.key),
       actorFromMe: !!update.key?.fromMe,
     });
   }
@@ -741,17 +742,23 @@ export class BotHandler {
     if (chatJid.endsWith('@g.us')) {
       chatName = (await this.getGroupName(chatJid).catch(() => null)) || chatJid;
     } else {
-      chatName = cached?.pushName || chatJid.split('@')[0];
+      chatName = cached?.pushName || phoneNumberFrom(chatJid) || chatJid.split('@')[0];
     }
+
+    // Prefer phone-number JIDs so the report never shows a privacy id (LID)
+    // as if it were a phone number.
+    const senderJid = await this.asPhoneJid(cached?.senderJid);
+    const deletedByJid = await this.asPhoneJid(actorJid);
 
     const record: DeletedMessageRecord = {
       sessionId: this.sessionId,
       chatJid,
       chatName,
       messageId,
-      senderJid: cached?.senderJid,
+      senderJid,
       senderName: cached?.pushName,
-      deletedByJid: actorJid,
+      // Only mention the deleter when it really differs from the sender.
+      deletedByJid: deletedByJid && deletedByJid !== senderJid ? deletedByJid : undefined,
       type: cached?.type || 'unknown',
       text: cached?.text,
       sentAt: cached?.timestamp || 0,
@@ -795,7 +802,7 @@ export class BotHandler {
 
       log.info(
         `🗑️ [${this.sessionId}] Recovered deletion in ${chatName}: ` +
-          `type=${typeLabel(record.type)} sender=${record.senderName || record.senderJid || 'unknown'} ` +
+          `type=${typeLabel(record.type)} sender=${record.senderName || phoneNumberFrom(record.senderJid) || 'unknown'} ` +
           `cached=${!!cached} media=${!!mediaBuffer} id=${messageId}`,
       );
     } catch (err) {
@@ -803,9 +810,23 @@ export class BotHandler {
     }
   }
 
+  /**
+   * Translate a privacy id (LID) into the phone-number JID when WhatsApp knows
+   * the mapping. Returns the input untouched otherwise.
+   */
+  private async asPhoneJid(jid?: string): Promise<string | undefined> {
+    if (!jid || !isLidJid(jid)) return jid;
+
+    try {
+      const pn = await (this.socket as any).signalRepository?.lidMapping?.getPNForLID?.(jid);
+      return typeof pn === 'string' && pn ? pn : jid;
+    } catch {
+      return jid;
+    }
+  }
+
   /** Download a message's media with a timeout and a re-upload request. */
-  private async downloadCachedMedia(message: WAMessage): Promise<Buffer> {
-    const extra: any = {};
+  private async downloadCachedMedia(message: WAMessage): Promise<Buffer> {    const extra: any = {};
     if (typeof (this.socket as any).updateMediaMessage === 'function') {
       // Ask WhatsApp to re-upload expired media instead of failing outright.
       extra.reuploadRequest = (msg: WAMessage) => (this.socket as any).updateMediaMessage(msg);
@@ -845,11 +866,13 @@ export class BotHandler {
         });
         return;
       case 'audio':
+        // Audio bubbles cannot carry a caption, so the report follows.
         await this.socket.sendMessage(target, {
           audio: buffer,
           mimetype: content?.audioMessage?.mimetype,
           ptt: false,
         });
+        await this.socket.sendMessage(target, { text: shortCaption });
         return;
       case 'sticker':
         // Stickers cannot carry a caption, so the report follows separately.

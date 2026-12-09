@@ -1,6 +1,7 @@
 import { normalizeMessageContent } from '@whiskeysockets/baileys';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import { detectMessageType } from '../utils/messageType.js';
+import { senderJidFromKey } from '../utils/jid.js';
 
 /**
  * In-memory cache of recently received messages, keyed by chat + message id.
@@ -106,7 +107,7 @@ export function cacheMessage(sessionId: string, message: WAMessage): CachedMessa
   const entry: CachedMessage = {
     id,
     chatJid,
-    senderJid: message.key?.participant || message.key?.remoteJid || undefined,
+    senderJid: senderJidFromKey(message.key),
     pushName: message.pushName ?? undefined,
     fromMe: !!message.key?.fromMe,
     timestamp: Number(message.messageTimestamp || 0),
