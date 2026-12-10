@@ -23,3 +23,6 @@ overrides:
 
 # davexbaileys pulls libsignal from a git URL; allow that exotic subdependency.
 blockExoticSubdeps: false
+
+patchedDependencies:
+  davexbaileys@2.5.28: patches/davexbaileys@2.5.28.patch

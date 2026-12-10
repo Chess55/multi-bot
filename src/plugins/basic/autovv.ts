@@ -5,7 +5,7 @@ const autovvCmd: CommandModule = {
   config: {
     name: 'autovv',
     aliases: ['autoviewonce', 'vvauto'],
-    description: 'Automatically save and re-send view-once media',
+    description: 'Automatically save view-once media to your Message yourself chat',
     usage: '.autovv [on|off]',
     category: 'tools',
   },
@@ -17,8 +17,8 @@ const autovvCmd: CommandModule = {
 
     await context.socket.sendMessage(context.fromJid, {
       text: next
-        ? '🔓 *Auto view-once is ON*\n\nIncoming view-once photos and videos will be saved and re-sent automatically.\n\nTurn off: *.autovv off*'
-        : '🔓 *Auto view-once is OFF*\n\nView-once media will no longer be revealed automatically. You can still reply to one with *.vv*.',
+        ? '🔓 *Auto view-once is ON*\n\nIncoming view-once photos, videos and voice notes will be saved and sent to your “Message yourself” chat.\n\nTurn off: *.autovv off*'
+        : '🔓 *Auto view-once is OFF*\n\nView-once media will no longer be revealed automatically. You can still reply to one with *.vv* (saved to your “Message yourself” chat).',
     });
   },
 };

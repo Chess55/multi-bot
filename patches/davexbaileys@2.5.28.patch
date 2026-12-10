@@ -1,0 +1,75 @@
+diff --git a/lib/Utils/companion-reg-client-utils.js b/lib/Utils/companion-reg-client-utils.js
+index 10866d92e62b55ad62d370882164bd836928cf9a..68facae739020864645beee58e96e1b34da183e6 100644
+--- a/lib/Utils/companion-reg-client-utils.js
++++ b/lib/Utils/companion-reg-client-utils.js
+@@ -35,6 +35,11 @@ export const getCompanionWebClientType = ([os, browserName]) => {
+     if (browserName === 'Desktop') {
+         return os === 'Windows' ? CompanionWebClientType.UWP : CompanionWebClientType.ELECTRON;
+     }
++    // Business Android pairs as a Chrome-class companion; its own platform
++    // identity is carried by UserAgent.platform = SMB_ANDROID.
++    if (browserName === 'smba' || browserName === 'smb_android') {
++        return CompanionWebClientType.CHROME;
++    }
+     return BROWSER_TO_COMPANION_WEB_CLIENT[browserName] || CompanionWebClientType.OTHER_WEB_CLIENT;
+ };
+ export const getCompanionPlatformId = (browser) => {
+diff --git a/lib/Utils/validate-connection.js b/lib/Utils/validate-connection.js
+index 2266857571f92bbc21558628c8999c376b8a6443..2fbd92dafdc86534217ad141231a3d89465a8029 100644
+--- a/lib/Utils/validate-connection.js
++++ b/lib/Utils/validate-connection.js
+@@ -13,9 +13,21 @@ const getUserAgent = (config) => {
+             secondary: config.version[1],
+             tertiary: config.version[2]
+         },
+-        platform: config.browser[1].toLocaleLowerCase().includes('android')
+-            ? proto.ClientPayload.UserAgent.Platform.ANDROID
+-            : proto.ClientPayload.UserAgent.Platform.WEB,
++        // WhatsApp classifies companions by this enum when deciding which
++        // features (notably view-once fan-out) to deliver. A Business Android
++        // companion must announce SMB_ANDROID: registering it as WEB is
++        // accepted but receives empty view-once envelopes.
++        // See WhiskeySockets/Baileys#2782.
++        platform: (() => {
++            const name = config.browser[1].toLocaleLowerCase();
++            if (name === 'smba' || name === 'smb_android')
++                return proto.ClientPayload.UserAgent.Platform.SMB_ANDROID;
++            if (name === 'smbi' || name === 'smb_ios')
++                return proto.ClientPayload.UserAgent.Platform.SMB_IOS;
++            return name.includes('android')
++                ? proto.ClientPayload.UserAgent.Platform.ANDROID
++                : proto.ClientPayload.UserAgent.Platform.WEB;
++        })(),
+         releaseChannel: proto.ClientPayload.UserAgent.ReleaseChannel.RELEASE,
+         osVersion: '0.1',
+         device: 'Desktop',
+@@ -45,7 +57,12 @@ const getClientPayload = (config) => {
+         connectReason: proto.ClientPayload.ConnectReason.USER_ACTIVATED,
+         userAgent: getUserAgent(config)
+     };
+-    if (!config.browser[1].toLocaleLowerCase().includes('android')) {
++    const browserName = config.browser[1].toLocaleLowerCase();
++    const isSmb = browserName === 'smba' || browserName === 'smb_android' ||
++        browserName === 'smbi' || browserName === 'smb_ios';
++    // Business companions need webInfo present even though they are
++    // phone-class: registration is rejected or degraded without it.
++    if (isSmb || !browserName.includes('android')) {
+         payload.webInfo = getWebInfo(config);
+     }
+     if (config.pushName) {
+@@ -67,9 +84,14 @@ export const generateLoginNode = (userJid, config) => {
+ };
+ const getPlatformType = (platform) => {
+     const platformType = platform.toUpperCase();
+-    if (platformType === 'ANDROID') {
++    if (platformType === 'ANDROID' ||
++        platformType === 'SMBA' ||
++        platformType === 'SMB_ANDROID') {
+         return proto.DeviceProps.PlatformType.ANDROID_PHONE;
+     }
++    if (platformType === 'SMBI' || platformType === 'SMB_IOS') {
++        return proto.DeviceProps.PlatformType.IOS_PHONE;
++    }
+     return (proto.DeviceProps.PlatformType[platformType] ||
+         proto.DeviceProps.PlatformType.CHROME);
+ };

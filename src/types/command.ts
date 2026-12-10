@@ -28,6 +28,8 @@ export interface CommandConfig {
   premiumOnly?: boolean;
   /** Whether this command is subject to premium daily limit. Default: false — must opt-in per command. */
   limitEnabled?: boolean;
+  /** Keep the command usable but out of the `.menu` listing. */
+  hidden?: boolean;
 }
 
 export type CommandHandler = (context: CommandContext, args: string[]) => Promise<void> | void;

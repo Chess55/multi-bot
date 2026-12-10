@@ -82,7 +82,7 @@ const isDownloadable = (media: any): boolean =>
 const stickerCommand: CommandModule = {
   config: {
     name: 'sticker',
-    aliases: ['s', 'stiker', 'stick'],
+    aliases: ['stiker', 'stick'],
     description: 'Convert image or video (max 5s) to sticker with custom name',
     usage: '.sticker [pack-name|author-name] [-type] (reply to an image/video)\nTypes: -default, -cropped, -full',
     category: 'media',

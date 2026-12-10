@@ -2,6 +2,7 @@ import type { CommandContext } from '../types/index.js';
 import { youtubeDl, type Flags } from 'youtube-dl-exec';
 import { promises as fs } from 'fs';
 import path from 'path';
+import { describeYtDlpFailure, withCookies } from './ytdlp.js';
 
 interface YoutubeDlOutput {
   id?: string;
@@ -53,7 +54,7 @@ export async function handleYouTubeButton(context: CommandContext, buttonId: str
   } catch (error) {
     console.error('YouTube button handler error:', error);
     await context.socket.sendMessage(context.fromJid, {
-      text: '❌ Failed to process button response. Please try again.',
+      text: `❌ ${describeYtDlpFailure(error)}`,
     });
   }
 }
@@ -69,12 +70,12 @@ async function downloadYouTubeMedia(context: CommandContext, url: string, format
   await fs.mkdir(tempDir, { recursive: true });
 
   // Step 1: Get video info first (no download)
-  const infoOptions: Flags = {
+  const infoOptions: Flags = withCookies({
     noWarnings: true,
     noCheckCertificates: true,
     preferFreeFormats: true,
     dumpJson: true,
-  };
+  });
 
   const info = await youtubeDl(url, infoOptions, { cwd: tempDir }) as YoutubeDlOutput;
 
@@ -83,12 +84,12 @@ async function downloadYouTubeMedia(context: CommandContext, url: string, format
   }
 
   // Step 2: Download with specific format
-  const downloadFlags: Flags = {
+  const downloadFlags: Flags = withCookies({
     noWarnings: true,
     noCheckCertificates: true,
     preferFreeFormats: true,
     output: path.join(tempDir, `${info.id || 'video'}.%(ext)s`),
-  };
+  });
 
   if (format === 'audio') {
     downloadFlags.extractAudio = true;

@@ -1,5 +1,7 @@
 import { normalizeMessageContent } from '@whiskeysockets/baileys';
 import type { WAMessage } from '@whiskeysockets/baileys';
+import { detectMessageType } from '../utils/messageType.js';
+import { senderJidFromKey } from '../utils/jid.js';
 
 /**
  * In-memory cache of recently received messages, keyed by chat + message id.
@@ -97,13 +99,15 @@ export function cacheMessage(sessionId: string, message: WAMessage): CachedMessa
   const normalized = normalizeMessageContent(message.message) as any;
   if (!normalized) return null;
 
-  const type = Object.keys(normalized).filter((key) => key !== 'messageContextInfo')[0];
+  // Group messages can bundle a sender-key distribution node next to the real
+  // content; treat that as metadata, not as the message type.
+  const type = detectMessageType(normalized);
   if (!type || IGNORED_TYPES.has(type)) return null;
 
   const entry: CachedMessage = {
     id,
     chatJid,
-    senderJid: message.key?.participant || message.key?.remoteJid || undefined,
+    senderJid: senderJidFromKey(message.key),
     pushName: message.pushName ?? undefined,
     fromMe: !!message.key?.fromMe,
     timestamp: Number(message.messageTimestamp || 0),

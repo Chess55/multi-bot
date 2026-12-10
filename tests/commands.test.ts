@@ -1,0 +1,462 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test, { after } from 'node:test';
+import type { CommandModule } from '../src/types/index.js';
+import { extractViewOnceMedia } from '../src/plugins/basic/viewOnce.js';
+import { planSearchSources } from '../src/plugins/media/music.js';
+import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js';
+import { formatDeletedReport } from '../src/services/deletedMessages.js';
+import { detectMessageType } from '../src/utils/messageType.js';
+import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../src/utils/jid.js';
+import { classifyYtDlpFailure, describeYtDlpFailure } from '../src/utils/ytdlp.js';
+
+// The settings commands write into data/*.json. Snapshot those files so a test
+// run never leaves the repository dirty, then restore them when the file ends.
+const SETTINGS_FILES = [
+  'view-once-settings.json',
+  'status-settings.json',
+  'anti-delete-settings.json',
+];
+const SETTINGS_DIR = path.join(process.cwd(), 'data');
+const settingsSnapshots = new Map<string, string | null>();
+
+for (const name of SETTINGS_FILES) {
+  const file = path.join(SETTINGS_DIR, name);
+  settingsSnapshots.set(file, existsSync(file) ? readFileSync(file, 'utf-8') : null);
+}
+
+after(() => {
+  for (const [file, contents] of settingsSnapshots) {
+    if (contents === null) rmSync(file, { force: true });
+    else writeFileSync(file, contents, 'utf-8');
+  }
+});
+
+const PLUGIN_ROOT = path.join(process.cwd(), 'src', 'plugins');
+const SKIP_FILES = new Set(['index.ts', 'types.ts', 'pluginManager.ts']);
+
+async function collectPluginFiles(dir: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectPluginFiles(fullPath)));
+    } else if (entry.isFile() && entry.name.endsWith('.ts') && !SKIP_FILES.has(entry.name)) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+interface LoadedCommand {
+  file: string;
+  module: CommandModule;
+}
+
+async function loadAllCommands(): Promise<LoadedCommand[]> {
+  const files = await collectPluginFiles(PLUGIN_ROOT);
+  const loaded: LoadedCommand[] = [];
+  for (const file of files) {
+    const imported: any = await import(pathToFileURL(file).href);
+    assert.ok(imported.default, `${file} must default-export a CommandModule`);
+    loaded.push({ file: path.relative(process.cwd(), file), module: imported.default });
+  }
+  return loaded;
+}
+
+function createHarness(sessionId: string) {
+  const sent: any[] = [];
+  const socket: any = {
+    user: { id: '233500000000:1@s.whatsapp.net' },
+    sendMessage: async (jid: string, payload: any) => {
+      sent.push({ jid, payload });
+      return { key: { id: 'test-message', remoteJid: jid } };
+    },
+    groupMetadata: async () => ({ participants: [] }),
+    ev: { on() {}, off() {} },
+    updateMediaMessage: async (message: any) => message,
+  };
+
+  const context: any = {
+    socket,
+    sessionId,
+    fromJid: '233500000000@s.whatsapp.net',
+    fromMe: true,
+    pushName: 'Tester',
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    message: {
+      key: {
+        remoteJid: '233500000000@s.whatsapp.net',
+        id: 'test-message',
+        fromMe: true,
+      },
+      message: { conversation: '.test' },
+    },
+    simplified: {
+      user_id: '233500000000@s.whatsapp.net',
+      fromMe: true,
+      timeStampHandler: Date.now(),
+      matchedPrefix: '.',
+      groupName: 'Test',
+      isSticker: false,
+      isQuotedSticker: false,
+    },
+  };
+
+  return { sent, context };
+}
+
+const commands = await loadAllCommands();
+const byName = new Map(commands.map((entry) => [entry.module.config.name, entry]));
+
+test('every plugin file exports a valid, uniquely named command', () => {
+  assert.ok(commands.length >= 45, `expected at least 45 commands, found ${commands.length}`);
+
+  const allowedCategories = new Set([
+    'general', 'tools', 'ai', 'media', 'group', 'owner', 'session',
+  ]);
+  const names = new Set<string>();
+
+  for (const { file, module } of commands) {
+    const config = module.config;
+    assert.ok(config, `${file}: missing config`);
+    assert.match(config.name, /^[A-Za-z0-9_]+$/, `${file}: invalid command name`);
+    assert.ok(config.description?.trim(), `${file}: missing description`);
+    assert.ok(config.usage?.trim(), `${file}: missing usage`);
+    assert.equal(typeof module.handler, 'function', `${file}: missing handler`);
+    assert.ok(
+      allowedCategories.has(config.category || 'general'),
+      `${file}: unknown category "${config.category}"`,
+    );
+    const canonical = config.name.toLowerCase();
+    assert.ok(!names.has(canonical), `duplicate command name "${config.name}"`);
+    names.add(canonical);
+  }
+
+  const aliases = new Map<string, string>();
+  for (const { file, module } of commands) {
+    const canonical = module.config.name.toLowerCase();
+    for (const alias of module.config.aliases || []) {
+      const lower = alias.toLowerCase();
+      assert.match(alias, /^[a-z0-9_]+$/i, `${file}: bad alias "${alias}"`);
+      if (lower === canonical) continue; // self-alias (e.g. aigroup -> aiGroup)
+      assert.ok(!names.has(lower), `${file}: alias "${alias}" clashes with a command name`);
+      assert.ok(!aliases.has(lower), `${file}: alias "${alias}" is used twice`);
+      aliases.set(lower, module.config.name);
+    }
+  }
+});
+
+test('local commands answer with the expected output', async () => {
+  const cases: Array<{
+    command: string;
+    args?: string[];
+    expect: string;
+  }> = [
+    { command: 'ping', expect: 'Pong' },
+    { command: 'calc', args: ['2+2*3'], expect: 'Result: 8' },
+    { command: 'calc', expect: 'Usage' },
+    { command: 'binary', args: ['A'], expect: '01000001' },
+    { command: 'reverse', args: ['abc'], expect: 'cba' },
+    { command: 'quote', expect: 'Quote' },
+    { command: 'joke', expect: 'Joke' },
+    { command: 'changelog', expect: 'CHANGELOG' },
+    { command: 'status', expect: 'Bot Status' },
+    { command: 'statusinfo', expect: 'status settings' },
+    { command: 'deleted', expect: 'No deleted messages' },
+    { command: 'autovv', args: ['off'], expect: 'Auto view-once is OFF' },
+    { command: 'autowatch', args: ['off'], expect: 'Auto watch is OFF' },
+    { command: 'autolike', args: ['off'], expect: 'Auto like is OFF' },
+    { command: 'antidelete', args: ['off'], expect: 'Anti-delete is OFF' },
+    { command: 'vv', expect: 'Reply to a view once message' },
+    { command: 'music', expect: 'Music downloader' },
+    { command: 'youtube', expect: 'Please provide' },
+  ];
+
+  for (const testCase of cases) {
+    const entry = byName.get(testCase.command);
+    assert.ok(entry, `command "${testCase.command}" is not registered`);
+    const { sent, context } = createHarness(`test-${testCase.command}`);
+    await entry.module.handler(context, testCase.args || []);
+
+    const text = sent
+      .map((message) => String(message.payload?.text ?? message.payload?.caption ?? ''))
+      .join('\n');
+    assert.ok(
+      text.includes(testCase.expect),
+      `${testCase.command}: expected "${testCase.expect}" in output, got: ${text.slice(0, 200)}`,
+    );
+  }
+});
+
+test('network/media commands reject empty input without hanging', async () => {
+  const names = [
+    'facebook', 'instagram', 'tiktok', 'twitter', 'pinterest',
+    'pinsticker', 'sticker', 'stickerpack', 'stickerToImage',
+    'tgstickerpack', 'define', 'translate', 'weather',
+  ];
+
+  for (const name of names) {
+    const entry = byName.get(name);
+    assert.ok(entry, `command "${name}" is not registered`);
+    const { sent, context } = createHarness(`test-empty-${name}`);
+
+    await Promise.race([
+      entry.module.handler(context, []),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`${name} did not return within 5s`)), 5000),
+      ),
+    ]);
+
+    assert.ok(sent.length > 0, `${name}: sent no message for empty input`);
+  }
+});
+
+test('help renders a command detail without the banner', async () => {
+  const entry = byName.get('help');
+  assert.ok(entry);
+  const { sent, context } = createHarness('test-help');
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, ['ping']);
+  const text = sent.map((message) => String(message.payload?.text ?? '')).join('\n');
+  assert.ok(text.includes('PING'), `help detail missing: ${text.slice(0, 200)}`);
+  assert.ok(text.includes('.ping'));
+});
+
+test('the full help menu lists every public command exactly once', async () => {
+  const entry = byName.get('help');
+  assert.ok(entry);
+  const { sent, context } = createHarness('test-help-menu');
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, []);
+  const text = sent
+    .map((message) => String(message.payload?.caption ?? message.payload?.text ?? ''))
+    .join('\n');
+  assert.ok(text.length > 500, `help menu looks empty: ${text.slice(0, 200)}`);
+
+  for (const { file, module } of commands) {
+    if (module.config.ownerOnly) continue; // hidden from non-owner menus by design
+    const mentions = text.split(`\`.${module.config.name}\``).length - 1;
+    if (module.config.hidden) {
+      assert.equal(mentions, 0, `${file}: ${module.config.name} is hidden and must not be listed`);
+      continue;
+    }
+    assert.equal(
+      mentions,
+      1,
+      `${file}: ${module.config.name} should appear once in the menu, found ${mentions}`,
+    );
+  }
+
+  assert.ok(text.includes('`.music`'), 'music missing from menu');
+  assert.ok(text.includes('`.vv`'), 'vv missing from menu');
+});
+
+test('.jenny sends a sweet note with love emojis and stays out of the menu', async () => {
+  const entry = byName.get('jenny');
+  assert.ok(entry, '.jenny must exist');
+  assert.equal(entry.module.config.hidden, true, '.jenny must be hidden from the menu');
+
+  const { sent, context } = createHarness('test-jenny');
+  await entry.module.handler(context, []);
+
+  assert.equal(sent.length, 1, 'exactly one message is sent');
+  assert.equal(sent[0].jid, context.fromJid);
+  const text = String(sent[0].payload?.text || '');
+  assert.match(text, /Jenny/);
+  assert.match(text, /[💖❤️🌹💕💘🥰😘💞💝💐]/u, 'the note must carry love emojis');
+});
+
+test('view-once extraction recognises photos, videos and locked voice notes', () => {
+  const image = extractViewOnceMedia({
+    viewOnceMessageV2: { message: { imageMessage: { viewOnce: true } } },
+  });
+  assert.equal(image?.mediaType, 'image');
+
+  const video = extractViewOnceMedia({
+    viewOnceMessageV2: { message: { videoMessage: { viewOnce: true } } },
+  });
+  assert.equal(video?.mediaType, 'video');
+
+  const audio = extractViewOnceMedia({
+    viewOnceMessageV2: {
+      message: { audioMessage: { viewOnce: true, mimetype: 'audio/ogg; codecs=opus', ptt: true } },
+    },
+  });
+  assert.equal(audio?.mediaType, 'audio');
+  assert.ok((audio?.message as any)?.audioMessage, 'audio node missing');
+
+  // A plain (non view-once) audio message must not be treated as locked.
+  const plainAudio = extractViewOnceMedia({ audioMessage: { mimetype: 'audio/ogg' } });
+  assert.equal(plainAudio, null);
+});
+
+test('music command is registered with song aliases', () => {
+  const music = byName.get('music');
+  assert.ok(music);
+  assert.deepEqual(music.module.config.aliases, ['song', 'mp3', 'playmusic']);
+  assert.equal(music.module.config.category, 'media');
+});
+
+test('music searches YouTube first and falls back to SoundCloud', () => {
+  const plans = planSearchSources('black sherif Frontline');
+  assert.deepEqual(plans.map((plan) => plan.source), ['youtube', 'soundcloud']);
+  assert.equal(plans[0].target, 'ytsearch1:black sherif Frontline');
+  assert.equal(plans[1].target, 'scsearch5:black sherif Frontline');
+});
+
+test('a pasted link is used directly instead of searching', () => {
+  const plans = planSearchSources('  https://soundcloud.com/empire/black-sherif-empire-run  ');
+  assert.deepEqual(plans, [
+    { source: 'url', target: 'https://soundcloud.com/empire/black-sherif-empire-run' },
+  ]);
+});
+
+test('a command bundled with a sender-key distribution node is still a command', () => {
+  // The exact shape WhatsApp delivered for a .vv sent in a group: the sender
+  // key node comes first, so "first key wins" reported no command at all.
+  const incoming = {
+    senderKeyDistributionMessage: { groupId: '120363426848740152@g.us' },
+    extendedTextMessage: { text: '.vv' },
+  };
+  assert.equal(detectMessageType(incoming), 'extendedTextMessage');
+
+  assert.equal(
+    detectMessageType({ messageContextInfo: {}, imageMessage: { caption: '' } }),
+    'imageMessage',
+  );
+  assert.equal(detectMessageType({ senderKeyDistributionMessage: {} }), 'senderKeyDistributionMessage');
+  assert.equal(detectMessageType({}), null);
+  assert.equal(detectMessageType(null), null);
+});
+
+test('anti-delete caches group messages that arrive with a sender-key node', () => {
+  const chatJid = '120363000000000009@g.us';
+  const message = {
+    key: {
+      remoteJid: chatJid,
+      id: 'anti-skdm-1',
+      participant: '233500000009@s.whatsapp.net',
+      fromMe: false,
+    },
+    message: {
+      senderKeyDistributionMessage: { groupId: chatJid },
+      extendedTextMessage: { text: 'this later gets deleted' },
+    },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    pushName: 'Tester',
+  };
+
+  const cached = cacheMessage('anti-skdm-test', message as any);
+  assert.ok(cached, 'message with a bundled sender-key node must still be cached');
+  assert.equal(cached.type, 'extendedTextMessage');
+  assert.equal(cached.text, 'this later gets deleted');
+  assert.equal(getCachedMessage('anti-skdm-test', chatJid, 'anti-skdm-1')?.type, 'extendedTextMessage');
+});
+
+test('deleted-message details identify people by phone number, never by privacy id', () => {
+  const lid = '81501987332185@lid';
+  const pn = '233505746530@s.whatsapp.net';
+
+  // WhatsApp puts the phone JID in the alternate field...
+  assert.equal(
+    senderJidFromKey({ remoteJid: '120363000000000009@g.us', participant: lid, participantAlt: pn }),
+    pn,
+  );
+  assert.equal(senderJidFromKey({ remoteJid: lid, remoteJidAlt: pn }), pn);
+  // ...but old records and some clients only have the LID.
+  assert.equal(senderJidFromKey({ remoteJid: '120363000000000009@g.us', participant: lid }), lid);
+
+  assert.equal(isLidJid(lid), true);
+  assert.equal(isLidJid(pn), false);
+  assert.equal(phoneNumberFrom(pn), '233505746530');
+  assert.equal(phoneNumberFrom('233505746530:12@s.whatsapp.net'), '233505746530');
+  assert.equal(phoneNumberFrom(lid), null, 'a LID must never be shown as a phone number');
+  assert.equal(phoneNumberFrom('120363000000000009@g.us'), null);
+
+  const report = formatDeletedReport({
+    sessionId: 's',
+    chatJid: '120363000000000009@g.us',
+    chatName: 'STUDY GROUP',
+    messageId: 'm',
+    senderJid: pn,
+    senderName: 'Maxmilian',
+    type: 'extendedTextMessage',
+    text: 'hello',
+    sentAt: 1_796_784_000,
+    deletedAt: 1_796_784_100_000,
+  });
+  assert.match(report, /📱 \*Number:\* 233505746530/);
+  assert.doesNotMatch(report, /81501987332185/);
+
+  // A record that only knows the LID must not invent a phone number.
+  const legacy = formatDeletedReport({
+    sessionId: 's',
+    chatJid: '120363000000000009@g.us',
+    chatName: 'STUDY GROUP',
+    messageId: 'm2',
+    senderJid: lid,
+    senderName: 'Maxmilian',
+    deletedByJid: lid,
+    type: 'conversation',
+    text: 'hi',
+    sentAt: 1_796_784_000,
+    deletedAt: 1_796_784_100_000,
+  });
+  assert.doesNotMatch(legacy, /81501987332185/);
+  assert.doesNotMatch(legacy, /\*Number:\*/);
+  assert.doesNotMatch(legacy, /Deleted by/);
+});
+
+test('anti-delete caches the phone JID from a LID-addressed group message', () => {
+  const chatJid = '120363000000000010@g.us';
+  const message = {
+    key: {
+      remoteJid: chatJid,
+      id: 'lid-sender-1',
+      participant: '81501987332185@lid',
+      participantAlt: '233505746530@s.whatsapp.net',
+      fromMe: false,
+    },
+    message: { conversation: 'deleted later' },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    pushName: 'Maxmilian',
+  };
+
+  const cached = cacheMessage('lid-sender-test', message as any);
+  assert.ok(cached);
+  assert.equal(cached.senderJid, '233505746530@s.whatsapp.net');
+});
+
+test('download failures are explained to the user, not dumped raw', () => {
+  const botCheck = new Error(
+    "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser",
+  );
+  assert.equal(classifyYtDlpFailure(botCheck), 'bot-check');
+  assert.match(describeYtDlpFailure(botCheck), /YouTube is blocking downloads/);
+
+  const drm = { stderr: 'ERROR: [soundcloud] 123: This video is DRM protected' };
+  assert.equal(classifyYtDlpFailure(drm), 'drm');
+  assert.match(describeYtDlpFailure(drm), /DRM-protected/);
+
+  assert.equal(classifyYtDlpFailure({ stderr: 'ERROR: Private video' }), 'private');
+  assert.equal(classifyYtDlpFailure(new Error('Unsupported URL: nope')), 'unsupported');
+  assert.match(describeYtDlpFailure(new Error('something odd')), /Could not download that track/);
+});

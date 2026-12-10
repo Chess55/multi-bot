@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import test from 'node:test';
 import { AIService } from '../src/services/aiService.js';
 import toolRegistry from '../src/tools/toolRegistry.js';
@@ -22,6 +22,55 @@ function toolDefinition(name: string): AIToolDefinition {
   };
 }
 
+function chunk(delta: Record<string, unknown>, finish: string | null = null) {
+  return {
+    id: 'chatcmpl-test',
+    object: 'chat.completion.chunk',
+    created: 0,
+    model: 'test-model',
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  };
+}
+
+function writeToolCall(
+  res: ServerResponse,
+  id: string,
+  name: string,
+  args: string,
+): void {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+  const send = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+  send(chunk({
+    role: 'assistant',
+    content: '',
+    tool_calls: [{
+      index: 0,
+      id,
+      type: 'function',
+      function: { name, arguments: '' },
+    }],
+  }));
+  send(chunk({
+    tool_calls: [{
+      index: 0,
+      function: { arguments: args },
+    }],
+  }));
+  send(chunk({}, 'tool_calls'));
+  res.write('data: [DONE]\n\n');
+  res.end();
+}
+
+function writeAnswer(res: ServerResponse, parts: string[]): void {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+  const send = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+  send(chunk({ role: 'assistant', content: '' }));
+  for (const part of parts) send(chunk({ content: part }));
+  send(chunk({}, 'stop'));
+  res.write('data: [DONE]\n\n');
+  res.end();
+}
+
 test('chatWithTools supports sequential tool rounds before the final answer', async () => {
   const executed: string[] = [];
   const requests: any[] = [];
@@ -38,32 +87,18 @@ test('chatWithTools supports sequential tool rounds before the final answer', as
   const server = createServer((req, res) => {
     let body = '';
     req.setEncoding('utf8');
-    req.on('data', (chunk) => { body += chunk; });
+    req.on('data', (chunkData) => { body += chunkData; });
     req.on('end', () => {
       requests.push(JSON.parse(body));
       const round = requests.length;
-      const message = round === 1
-        ? {
-            content: null,
-            tool_calls: [{
-              id: 'call_search',
-              type: 'function',
-              function: { name: 'test_search', arguments: '{"value":"latest news"}' },
-            }],
-          }
-        : round === 2
-          ? {
-              content: null,
-              tool_calls: [{
-                id: 'call_fetch',
-                type: 'function',
-                function: { name: 'test_fetch', arguments: '{"value":"https://example.com/news"}' },
-              }],
-            }
-          : { content: 'Jawaban berdasarkan artikel terverifikasi.' };
 
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ message }] }));
+      if (round === 1) {
+        writeToolCall(res, 'call_search', 'test_search', '{"value":"latest news"}');
+      } else if (round === 2) {
+        writeToolCall(res, 'call_fetch', 'test_fetch', '{"value":"https://example.com/news"}');
+      } else {
+        writeAnswer(res, ['Jawaban berdasarkan ', 'artikel terverifikasi.']);
+      }
     });
   });
 
@@ -90,9 +125,9 @@ test('chatWithTools supports sequential tool rounds before the final answer', as
       'tool-chain-test',
       'Cari dan baca berita terbaru',
       undefined,
-      (chunk) => {
-        if (!chunk.done) snapshots.push(chunk.content);
-      }
+      (value) => {
+        if (!value.done) snapshots.push(value.content);
+      },
     );
 
     assert.equal(result, 'Jawaban berdasarkan artikel terverifikasi.');
@@ -106,7 +141,7 @@ test('chatWithTools supports sequential tool rounds before the final answer', as
     assert.equal(requests[2].messages.at(-1).role, 'tool');
   } finally {
     await new Promise<void>((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
+      server.close((error) => (error ? reject(error) : resolve()));
     });
     if (previousEnv.provider === undefined) delete process.env.AI_PROVIDER;
     else process.env.AI_PROVIDER = previousEnv.provider;

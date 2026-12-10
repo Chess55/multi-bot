@@ -17,6 +17,7 @@ WORKDIR /app
 # prisma/ is needed during install because the root postinstall runs
 # `prisma generate`.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches ./patches
 COPY prisma ./prisma
 
 RUN pnpm install --frozen-lockfile
@@ -59,7 +60,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN python3 -m venv /opt/gallery-dl \
     && /opt/gallery-dl/bin/pip install --no-cache-dir --upgrade pip gallery-dl \
-    && /opt/gallery-dl/bin/pip install --no-cache-dir --upgrade --pre "yt-dlp[default]"
+    && /opt/gallery-dl/bin/pip install --no-cache-dir --upgrade --pre "yt-dlp[default]" \
+    && /opt/gallery-dl/bin/pip install --no-cache-dir tstickers
 
 ENV PATH="/opt/gallery-dl/bin:${PATH}"
 

@@ -4,6 +4,7 @@ import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 import fs from 'fs';
 import path from 'path';
 import { log } from '../../utils/logger.js';
+import { selfChatJid } from '../../utils/chatTarget.js';
 import { isAutoViewOnceEnabled } from '../../services/viewOnceSettings.js';
 
 // Keep captured media under data/ so a single persistent volume covers
@@ -14,7 +15,7 @@ if (!fs.existsSync(VIEW_ONCE_DIR)) {
   fs.mkdirSync(VIEW_ONCE_DIR, { recursive: true });
 }
 
-type MediaType = 'image' | 'video';
+type MediaType = 'image' | 'video' | 'audio';
 
 interface StoredViewOnce {
   chatId: string;
@@ -123,7 +124,7 @@ function getContextInfo(content: any): any {
  * Extract the media node from a message.
  * When `requireViewOnceFlag` is true only actual view-once media is returned.
  */
-function getViewOnceMedia(
+export function extractViewOnceMedia(
   content: any,
   requireViewOnceFlag = true,
 ): { message: WAMessage['message']; mediaType: MediaType } | null {
@@ -131,6 +132,7 @@ function getViewOnceMedia(
   const inner = unwrapViewOnce(content);
   const image = inner?.imageMessage;
   const video = inner?.videoMessage;
+  const audio = inner?.audioMessage;
 
   if (image && (!requireViewOnceFlag || image.viewOnce || wrapped)) {
     return { message: inner, mediaType: 'image' };
@@ -138,6 +140,12 @@ function getViewOnceMedia(
 
   if (video && (!requireViewOnceFlag || video.viewOnce || wrapped)) {
     return { message: inner, mediaType: 'video' };
+  }
+
+  // View-once voice notes ("locked audio") arrive the same way as photos:
+  // an audioMessage with viewOnce=true inside a viewOnceMessage wrapper.
+  if (audio && (!requireViewOnceFlag || audio.viewOnce || wrapped)) {
+    return { message: inner, mediaType: 'audio' };
   }
 
   return null;
@@ -150,7 +158,7 @@ function buildMediaMessage(
   quotedId?: string,
   requireViewOnceFlag = false,
 ): { message: WAMessage; mediaType: MediaType } | null {
-  const media = getViewOnceMedia(content, requireViewOnceFlag);
+  const media = extractViewOnceMedia(content, requireViewOnceFlag);
   if (!media) return null;
 
   return {
@@ -260,7 +268,7 @@ function senderOf(msg: WAMessage): string {
 function rememberPlainMedia(sessionId: string, msg: WAMessage): void {
   const chatId = msg.key?.remoteJid;
   if (!chatId || !msg.message) return;
-  if (getViewOnceMedia(msg.message, true)) return;
+  if (extractViewOnceMedia(msg.message, true)) return;
 
   const media = getMediaNode(msg.message);
   if (!media || !media.node?.mediaKey) return;
@@ -316,6 +324,9 @@ function findSavedMedia(
   const extensions: Array<{ ext: string; mediaType: MediaType }> = [
     { ext: 'jpg', mediaType: 'image' },
     { ext: 'mp4', mediaType: 'video' },
+    { ext: 'ogg', mediaType: 'audio' },
+    { ext: 'm4a', mediaType: 'audio' },
+    { ext: 'mp3', mediaType: 'audio' },
   ];
 
   for (const prefix of prefixes) {
@@ -338,11 +349,22 @@ function downloadBuffer(socket: WASocket, message: WAMessage): Promise<Buffer> {
   return downloadWithFallback(message, extra);
 }
 
-/** Extract the raw media node (`imageMessage` / `videoMessage`) from a message. */
+type MediaDownloader = (socket: WASocket, message: WAMessage) => Promise<Buffer>;
+
+/**
+ * Test seam. Media downloads go through this object so the group/DM behaviour
+ * of `.vv` can be exercised without a WhatsApp connection.
+ */
+export const viewOnceInternals: { download: MediaDownloader } = {
+  download: downloadBuffer,
+};
+
+/** Extract the raw media node (`imageMessage` / `videoMessage` / `audioMessage`). */
 function getMediaNode(content: any): { node: any; mediaType: MediaType } | null {
   const inner = unwrapViewOnce(content);
   if (inner?.imageMessage) return { node: inner.imageMessage, mediaType: 'image' };
   if (inner?.videoMessage) return { node: inner.videoMessage, mediaType: 'video' };
+  if (inner?.audioMessage) return { node: inner.audioMessage, mediaType: 'audio' };
   return null;
 }
 
@@ -409,7 +431,7 @@ function writeToDisk(
   buffer: Buffer,
   mediaType: MediaType,
 ): string {
-  const extension = mediaType === 'image' ? 'jpg' : 'mp4';
+  const extension = mediaType === 'image' ? 'jpg' : mediaType === 'video' ? 'mp4' : 'ogg';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const filename = `${safeName(sessionId)}_${safeName(messageId || stamp)}.${extension}`;
 
@@ -434,7 +456,7 @@ async function resolveStoredBuffer(
     return stored.buffer;
   }
 
-  const buffer = await downloadBuffer(socket, stored.message);
+  const buffer = await viewOnceInternals.download(socket, stored.message);
   stored.buffer = buffer;
   if (!stored.filepath) {
     stored.filepath = writeToDisk(
@@ -453,11 +475,28 @@ async function sendMedia(
   buffer: Buffer,
   mediaType: MediaType,
   caption: string,
+  mimetype?: string,
 ): Promise<void> {
   if (mediaType === 'image') {
-    await socket.sendMessage(chatId, { image: buffer, caption });
-  } else {
-    await socket.sendMessage(chatId, { video: buffer, caption });
+    await socket.sendMessage(chatId, caption ? { image: buffer, caption } : { image: buffer });
+    return;
+  }
+
+  if (mediaType === 'video') {
+    await socket.sendMessage(chatId, caption ? { video: buffer, caption } : { video: buffer });
+    return;
+  }
+
+  // Re-send a recovered voice note as a playable push-to-talk audio message.
+  // WhatsApp does not render captions on audio bubbles, so the status line is
+  // sent as a separate text right after it.
+  await socket.sendMessage(chatId, {
+    audio: buffer,
+    mimetype: mimetype || 'audio/ogg',
+    ptt: true,
+  });
+  if (caption) {
+    await socket.sendMessage(chatId, { text: caption });
   }
 }
 
@@ -571,13 +610,18 @@ const vvCmd: CommandModule = {
   config: {
     name: 'vv',
     aliases: ['viewonce'],
-    description: 'Save view once media',
+    description: 'Save view once media to your Message yourself chat',
     usage: '.vv (reply to a view once message)',
     category: 'tools',
   },
   handler: async function (context, _args: string[]): Promise<void> {
-    const chatId = context.fromJid;
-    const sourceChatId = context.message.key?.remoteJid || chatId;
+    // The reply must land in the chat the command came from. `remoteJid` is the
+    // group in groups; `fromJid` is the fallback for synthetic contexts.
+    const sourceChatId = context.message.key?.remoteJid || context.fromJid;
+    const chatId = sourceChatId;
+    // Recovered media always goes to the bot's own "Message yourself" chat, so
+    // a view-once the sender meant to be private is never reposted to a group.
+    const deliveryJid = selfChatJid(context.socket) || chatId;
     const contextInfo = getContextInfo(context.message.message);
     const quotedMessage = contextInfo?.quotedMessage;
     const sessionId = context.sessionId;
@@ -643,7 +687,7 @@ const vvCmd: CommandModule = {
         contextInfo.participant,
       );
       if (resent) {
-        const media = getViewOnceMedia(resent.message, false);
+        const media = extractViewOnceMedia(resent.message, false);
         if (media) {
           candidates.unshift({ message: resent, mediaType: media.mediaType });
         }
@@ -670,12 +714,11 @@ const vvCmd: CommandModule = {
       await context.socket.sendMessage(chatId, {
         text:
           'Reply to a view once message with *.vv* to save it.\n\n' +
+          'Saved media is sent to your “Message yourself” chat.\n' +
           'Or turn on automatic saving with *.autovv on*',
       });
       return;
     }
-
-    await context.socket.sendMessage(chatId, { text: '⏳ Saving media...' });
 
     let lastError: unknown = null;
     let lastCandidate: Candidate | null = null;
@@ -685,7 +728,7 @@ const vvCmd: CommandModule = {
           ? candidate.buffer
           : candidate.stored
             ? await resolveStoredBuffer(context.socket, candidate.stored)
-            : await downloadBuffer(context.socket, candidate.message!);
+            : await viewOnceInternals.download(context.socket, candidate.message!);
 
         if (!candidate.stored && !candidate.buffer) {
           // Keep a copy on disk so a retry does not depend on WhatsApp again.
@@ -694,11 +737,13 @@ const vvCmd: CommandModule = {
 
         await sendMedia(
           context.socket,
-          chatId,
+          deliveryJid,
           buffer,
           candidate.mediaType,
-          `✅ View once ${candidate.mediaType} saved!`,
+          '',
+          getMediaNode(candidate.message?.message)?.node?.mimetype,
         );
+
         return;
       } catch (e) {
         lastError = e;
@@ -714,9 +759,10 @@ const vvCmd: CommandModule = {
     );
     await context.socket.sendMessage(chatId, {
       text:
-        "❌ View-once media isn't available on this device.\n\n" +
-        'WhatsApp no longer sends view-once photos/videos to linked (web) devices, ' +
-        "so they can't be downloaded here — even from a quoted message.",
+        "View-once media isn't available on this linked device.\n\n" +
+        'WhatsApp only delivers view-once photos, videos and voice notes to ' +
+        'phone-class companions. If this is a WhatsApp Business number, link ' +
+        'it again from the dashboard with "This number uses WhatsApp Business" checked.',
     });
   },
 };
@@ -743,7 +789,7 @@ export async function handleViewOnce(
     rememberPlainMedia(sessionId, msg);
 
     // Only capture media that is actually flagged as view-once.
-    const media = getViewOnceMedia(msg.message, true);
+    const media = extractViewOnceMedia(msg.message, true);
     if (!media) return;
 
     const mediaMessage = {
@@ -768,7 +814,7 @@ export async function handleViewOnce(
     let buffer: Buffer | undefined;
     let filepath: string | undefined;
     try {
-      buffer = await downloadBuffer(socket, mediaMessage);
+      buffer = await viewOnceInternals.download(socket, mediaMessage);
       filepath = writeToDisk(sessionId, messageId, buffer, media.mediaType);
     } catch (err) {
       log.warn(
@@ -781,7 +827,7 @@ export async function handleViewOnce(
       const copy = findSenderCopy(sessionId, chatId, senderOf(msg), media.mediaType);
       if (copy) {
         try {
-          buffer = await downloadBuffer(socket, copy.message);
+          buffer = await viewOnceInternals.download(socket, copy.message);
           filepath = writeToDisk(sessionId, messageId, buffer, media.mediaType);
           log.info(
             `[ViewOnce] [${sessionId}] Recovered view-once ${media.mediaType} from sender copy (${chatId.split('@')[0]})`,
@@ -828,16 +874,21 @@ export async function handleViewOnce(
     // Small human-like pause before revealing the media.
     await new Promise((r) => setTimeout(r, 600 + Math.random() * 900));
 
+    // Same rule as `.vv`: the recovered media is delivered privately to the
+    // bot's own "Message yourself" chat, never back into the source chat.
+    const deliveryJid = selfChatJid(socket) || chatId;
+
     await sendMedia(
       socket,
-      chatId,
+      deliveryJid,
       mediaBuffer,
       media.mediaType,
-      `🔓 *View-once ${media.mediaType}*\n\nSaved automatically.`,
+      '',
+      getMediaNode(media.message)?.node?.mimetype,
     );
 
     log.info(
-      `🔓 [${sessionId}] Auto-saved view-once ${media.mediaType} in ${chatId.split('@')[0]}`,
+      `🔓 [${sessionId}] Auto-saved view-once ${media.mediaType} from ${chatId.split('@')[0]} to ${deliveryJid.split('@')[0]}`,
     );
   } catch (e) {
     log.error('View Once Handler Error:', e as object);

@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from '
 import { join, basename } from 'path';
 import moment from 'moment';
 import { log } from '../utils/logger.js';
+import { phoneNumberFrom } from '../utils/jid.js';
 
 /**
  * Persistent record of recovered "delete for everyone" messages. One JSON file
@@ -162,9 +163,11 @@ export function formatDeletedReport(record: DeletedMessageRecord): string {
   if (record.senderName) {
     lines.push(`👤 *Sender:* ${record.senderName}`);
   }
-  if (record.senderJid) {
-    const number = record.senderJid.split('@')[0];
-    lines.push(`📱 *Number:* ${number}`);
+  // Never print a LID as a phone number; hide the line when only a privacy id
+  // is known.
+  const senderNumber = phoneNumberFrom(record.senderJid);
+  if (senderNumber) {
+    lines.push(`📱 *Number:* ${senderNumber}`);
   }
   if (record.chatName) {
     lines.push(`💬 *Chat:* ${record.chatName}`);
@@ -176,7 +179,8 @@ export function formatDeletedReport(record: DeletedMessageRecord): string {
   if (gap) lines.push(`⏱️ *Gap:* ${gap}`);
 
   if (record.deletedByJid && record.deletedByJid !== record.senderJid) {
-    lines.push(`🧹 *Deleted by:* ${record.deletedByJid.split('@')[0]}`);
+    const deletedBy = phoneNumberFrom(record.deletedByJid);
+    if (deletedBy) lines.push(`🧹 *Deleted by:* ${deletedBy}`);
   }
 
   lines.push('');
@@ -204,7 +208,7 @@ export function formatDeletedSummary(record: DeletedMessageRecord, index: number
       ? `<${typeLabel(record.type)} saved>`
       : '<content not cached>';
 
-  const sender = record.senderName || record.senderJid?.split('@')[0] || 'unknown';
+  const sender = record.senderName || phoneNumberFrom(record.senderJid) || 'unknown';
   const when = moment.unix(record.sentAt).locale('en').format('DD MMM, hh:mm A');
   const chat = record.chatName || record.chatJid.split('@')[0];
 
