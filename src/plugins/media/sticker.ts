@@ -1,10 +1,11 @@
 import type { CommandModule } from '../../types/index.js';
-import { downloadContentFromMessage } from '@whiskeysockets/baileys';
+import { downloadContentFromMessage, normalizeMessageContent } from '@whiskeysockets/baileys';
 import { Sticker, StickerTypes } from 'wa-sticker-formatter';
 import { spawn } from 'child_process';
 import { writeFile, unlink, readFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { getCachedMessage } from '../../services/messageCache.js';
 
 // Helper function to compress media using ffmpeg
 async function compressMedia(buffer: Buffer, mediaType: 'image' | 'video'): Promise<Buffer> {
@@ -67,6 +68,17 @@ async function compressMedia(buffer: Buffer, mediaType: 'image' | 'video'): Prom
   }
 }
 
+// Find the image/video to convert: sent with the command, or replied to.
+function findMedia(content: any): { media: any; type: 'image' | 'video' } | null {
+  const c: any = normalizeMessageContent(content);
+  if (c?.imageMessage) return { media: c.imageMessage, type: 'image' };
+  if (c?.videoMessage) return { media: c.videoMessage, type: 'video' };
+  return null;
+}
+
+const isDownloadable = (media: any): boolean =>
+  !!(media?.url || media?.directPath) && !!media?.mediaKey?.length;
+
 const stickerCommand: CommandModule = {
   config: {
     name: 'sticker',
@@ -76,82 +88,53 @@ const stickerCommand: CommandModule = {
     category: 'media',
   },
   handler: async function (context, args: string[]): Promise<void> {
-    const { message, simplified } = context;
+    const { message } = context;
 
-    // Check if there's an image or video (direct or quoted)
-    const isImage = simplified?.isImage;
-    const isQuotedImage = simplified?.isQuotedImage;
-    const isVideo = simplified?.isVideo;
-    const isQuotedVideo = simplified?.isQuotedVideo;
+    // Reply in the chat where the command was sent (fromJid is the sender in groups)
+    const chatJid = message.key?.remoteJid || context.fromJid;
 
-    if (!isImage && !isQuotedImage && !isVideo && !isQuotedVideo) {
-      await context.socket.sendMessage(context.fromJid, {
+    const contextInfo: any = message.message?.extendedTextMessage?.contextInfo;
+    let found = findMedia(message.message) || findMedia(contextInfo?.quotedMessage);
+
+    if (!found) {
+      await context.socket.sendMessage(chatJid, {
         text: '❌ Please reply to an image/video or send an image/video with the command.\nUsage: .sticker [pack-name|author-name]',
       });
       return;
     }
 
-    await context.socket.sendMessage(context.fromJid, {
+    // WhatsApp can strip the download link from a replied-to message, so fall
+    // back to the original the bot received earlier. View-once is left alone.
+    if (!isDownloadable(found.media) && !found.media.viewOnce && contextInfo?.stanzaId) {
+      const cached = getCachedMessage(context.sessionId, contextInfo.remoteJid || chatJid, contextInfo.stanzaId);
+      const original = findMedia(cached?.raw?.message);
+      if (original && !original.media.viewOnce) found = original;
+    }
+
+    if (!isDownloadable(found.media)) {
+      await context.socket.sendMessage(chatJid, {
+        text: found.media.viewOnce
+          ? '❌ View-once media can\'t be made into a sticker.'
+          : '❌ I can\'t download that one. Send the image/video again with *.sticker* as its caption.',
+      });
+      return;
+    }
+
+    const mediaMessage = found.media;
+    const mediaType = found.type;
+
+    if (mediaType === 'video' && mediaMessage.seconds > 5) {
+      await context.socket.sendMessage(chatJid, {
+        text: `❌ Video is too long (${mediaMessage.seconds}s). Maximum duration is 5 seconds.`,
+      });
+      return;
+    }
+
+    await context.socket.sendMessage(chatJid, {
       text: '⏳ Converting to sticker...',
     });
 
     try {
-      // Download the media from the message
-      let mediaMessage: any;
-      let mediaType: 'image' | 'video' = 'image';
-
-      if (isQuotedVideo) {
-        // Get quoted video message
-        const quoted = message.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-        if (!quoted || !quoted.videoMessage) {
-          throw new Error('No quoted video message found');
-        }
-        mediaMessage = quoted.videoMessage;
-        mediaType = 'video';
-
-        // Check video duration (max 5 seconds)
-        const videoDuration = mediaMessage.seconds;
-        if (videoDuration && videoDuration > 5) {
-          await context.socket.sendMessage(context.fromJid, {
-            text: `❌ Video is too long (${videoDuration}s). Maximum duration is 5 seconds.`,
-          });
-          return;
-        }
-      } else if (isVideo) {
-        // Get direct video message
-        mediaMessage = message.message?.videoMessage;
-        if (!mediaMessage) {
-          throw new Error('No video message found');
-        }
-        mediaType = 'video';
-
-        // Check video duration (max 5 seconds)
-        const videoDuration = mediaMessage.seconds;
-        if (videoDuration && videoDuration > 5) {
-          await context.socket.sendMessage(context.fromJid, {
-            text: `❌ Video is too long (${videoDuration}s). Maximum duration is 5 seconds.`,
-          });
-          return;
-        }
-      } else if (isQuotedImage) {
-        // Get quoted image message
-        const quoted = message.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-        if (!quoted || !quoted.imageMessage) {
-          throw new Error('No quoted image message found');
-        }
-        mediaMessage = quoted.imageMessage;
-        mediaType = 'image';
-      } else if (isImage) {
-        // Get direct image message
-        mediaMessage = message.message?.imageMessage;
-        if (!mediaMessage) {
-          throw new Error('No image message found');
-        }
-        mediaType = 'image';
-      } else {
-        throw new Error('No media found in message');
-      }
-
       const stream = await downloadContentFromMessage(
         mediaMessage,
         mediaType
@@ -162,8 +145,8 @@ const stickerCommand: CommandModule = {
         buffer = Buffer.concat([buffer, chunk])
       }
 
-      if (!buffer) {
-        await context.socket.sendMessage(context.fromJid, {
+      if (!buffer.length) {
+        await context.socket.sendMessage(chatJid, {
           text: '❌ Failed to download media',
         });
         return;
@@ -172,7 +155,7 @@ const stickerCommand: CommandModule = {
       // Compress media using ffmpeg (only for videos)
       let compressedBuffer: Buffer;
       if (mediaType === 'video') {
-        await context.socket.sendMessage(context.fromJid, {
+        await context.socket.sendMessage(chatJid, {
           text: '⏳ Compressing video...',
         });
         try {
@@ -230,13 +213,13 @@ const stickerCommand: CommandModule = {
 
 
       // Send as sticker
-      await context.socket.sendMessage(context.fromJid, {
+      await context.socket.sendMessage(chatJid, {
         sticker: stickerBuffer,
       });
 
     } catch (error) {
       console.error('Error creating sticker:', error);
-      await context.socket.sendMessage(context.fromJid, {
+      await context.socket.sendMessage(chatJid, {
         text: '❌ Failed to create sticker. Please try again.',
       });
     }
