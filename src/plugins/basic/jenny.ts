@@ -1,4 +1,5 @@
 import type { CommandModule } from '../../types/index.js';
+import { writeLoveNote } from '../../services/jennyWriter.js';
 
 /**
  * A private little command for Jenny. It is intentionally hidden from the help
@@ -24,6 +25,11 @@ function affection(): string {
   return Array.from({ length: 3 }, () => LOVE[Math.floor(Math.random() * LOVE.length)]).join(' ');
 }
 
+/** Swap seams for tests: the AI writer can be replaced with a stub. */
+export const jennyInternals = {
+  write: writeLoveNote,
+};
+
 const jennyCmd: CommandModule = {
   config: {
     name: 'jenny',
@@ -34,7 +40,11 @@ const jennyCmd: CommandModule = {
     hidden: true,
   },
   handler: async function (context, _args: string[]): Promise<void> {
-    const note = SWEET_NOTES[Math.floor(Math.random() * SWEET_NOTES.length)];
+    // Prefer a freshly written note; keep the curated list for the days the
+    // model is down, rate-limited or not configured yet.
+    const written = await jennyInternals.write().catch(() => null);
+    const note = written || SWEET_NOTES[Math.floor(Math.random() * SWEET_NOTES.length)];
+
     await context.socket.sendMessage(context.fromJid, {
       text: `${affection()}\n\n${note}\n\n${affection()}`,
     });

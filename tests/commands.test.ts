@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 import test, { after } from 'node:test';
 import type { CommandModule } from '../src/types/index.js';
 import { extractViewOnceMedia } from '../src/plugins/basic/viewOnce.js';
+import { jennyInternals } from '../src/plugins/basic/jenny.js';
+import { cleanNote, jennyWriterInternals, writeLoveNote } from '../src/services/jennyWriter.js';
 import { planSearchSources } from '../src/plugins/media/music.js';
 import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js';
 import { formatDeletedReport } from '../src/services/deletedMessages.js';
@@ -107,6 +109,11 @@ function createHarness(sessionId: string) {
   };
 
   return { sent, context };
+}
+
+function restoreEnv(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
 }
 
 const commands = await loadAllCommands();
@@ -274,14 +281,122 @@ test('.jenny sends a sweet note with love emojis and stays out of the menu', asy
   assert.ok(entry, '.jenny must exist');
   assert.equal(entry.module.config.hidden, true, '.jenny must be hidden from the menu');
 
-  const { sent, context } = createHarness('test-jenny');
-  await entry.module.handler(context, []);
+  const original = jennyInternals.write;
+  jennyInternals.write = async () => 'Jenny, you make ordinary days feel like something worth remembering.';
+  try {
+    const { sent, context } = createHarness('test-jenny');
+    await entry.module.handler(context, []);
 
-  assert.equal(sent.length, 1, 'exactly one message is sent');
-  assert.equal(sent[0].jid, context.fromJid);
-  const text = String(sent[0].payload?.text || '');
-  assert.match(text, /Jenny/);
-  assert.match(text, /[💖❤️🌹💕💘🥰😘💞💝💐]/u, 'the note must carry love emojis');
+    assert.equal(sent.length, 1, 'exactly one message is sent');
+    assert.equal(sent[0].jid, context.fromJid);
+    const text = String(sent[0].payload?.text || '');
+    assert.match(text, /Jenny/);
+    assert.match(text, /ordinary days/);
+    assert.match(text, /[💖❤️🌹💕💘🥰😘💞💝💐]/u, 'the note must carry love emojis');
+  } finally {
+    jennyInternals.write = original;
+  }
+});
+
+test('.jenny falls back to a curated note when the AI is unavailable', async () => {
+  const entry = byName.get('jenny');
+  assert.ok(entry);
+
+  const original = jennyInternals.write;
+  jennyInternals.write = async () => null;
+  try {
+    const { sent, context } = createHarness('test-jenny-fallback');
+    await entry.module.handler(context, []);
+    const text = String(sent[0]?.payload?.text || '');
+    assert.match(text, /Jenny/);
+    assert.match(text, /[💖❤️🌹💕💘🥰😘💞💝💐]/u);
+  } finally {
+    jennyInternals.write = original;
+  }
+});
+
+test('AI notes are cleaned, named, and rejected when unusable', () => {
+  assert.equal(
+    cleanNote('  "You are my favourite kind of ordinary."  '),
+    'Jenny, you are my favourite kind of ordinary.',
+  );
+  // Already named: left alone.
+  assert.equal(
+    cleanNote('Jenny, your laugh is my favourite sound.'),
+    'Jenny, your laugh is my favourite sound.',
+  );
+  // "I" must not be lowercased.
+  assert.equal(
+    cleanNote('I love the way you see the world.'),
+    'Jenny, I love the way you see the world.',
+  );
+  assert.equal(cleanNote(''), null);
+  assert.equal(cleanNote('too short'), null);
+  assert.equal(cleanNote('🎉🎉🎉'), null);
+  assert.equal(cleanNote('x'.repeat(900)), null);
+});
+
+test('the open-source endpoint takes priority and writes the note', async () => {
+  const saved = {
+    base: process.env.JENNY_AI_BASE_URL,
+    key: process.env.JENNY_AI_API_KEY,
+    model: process.env.JENNY_AI_MODEL,
+  };
+  process.env.JENNY_AI_BASE_URL = 'https://models.example.test/inference/';
+  process.env.JENNY_AI_API_KEY = 'test-key';
+  process.env.JENNY_AI_MODEL = 'meta/Llama-3.3-70B-Instruct';
+
+  const originalFetch = jennyWriterInternals.fetchImpl;
+  let calledUrl = '';
+  let calledInit: any;
+  jennyWriterInternals.fetchImpl = (async (url: any, init: any) => {
+    calledUrl = String(url);
+    calledInit = init;
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: '"You are the calm I keep coming home to."' } }],
+      }),
+    } as any;
+  }) as any;
+
+  try {
+    const note = await writeLoveNote();
+    assert.equal(note, 'Jenny, you are the calm I keep coming home to.');
+    assert.equal(calledUrl, 'https://models.example.test/inference/chat/completions');
+    assert.equal(calledInit.headers.authorization, 'Bearer test-key');
+    const body = JSON.parse(calledInit.body);
+    assert.equal(body.model, 'meta/Llama-3.3-70B-Instruct');
+    assert.match(body.messages[0].content, /Jenny/);
+  } finally {
+    jennyWriterInternals.fetchImpl = originalFetch;
+    restoreEnv('JENNY_AI_BASE_URL', saved.base);
+    restoreEnv('JENNY_AI_API_KEY', saved.key);
+    restoreEnv('JENNY_AI_MODEL', saved.model);
+  }
+});
+
+test('a failing open-source endpoint yields null so the curated note takes over', async () => {
+  const saved = {
+    base: process.env.JENNY_AI_BASE_URL,
+    key: process.env.JENNY_AI_API_KEY,
+    model: process.env.JENNY_AI_MODEL,
+  };
+  process.env.JENNY_AI_BASE_URL = 'https://models.example.test/inference';
+  process.env.JENNY_AI_API_KEY = 'test-key';
+  process.env.JENNY_AI_MODEL = 'llama';
+
+  const originalFetch = jennyWriterInternals.fetchImpl;
+  jennyWriterInternals.fetchImpl = (async () => ({ ok: false, status: 429 }) as any) as any;
+
+  try {
+    assert.equal(await writeLoveNote(), null);
+  } finally {
+    jennyWriterInternals.fetchImpl = originalFetch;
+    restoreEnv('JENNY_AI_BASE_URL', saved.base);
+    restoreEnv('JENNY_AI_API_KEY', saved.key);
+    restoreEnv('JENNY_AI_MODEL', saved.model);
+  }
 });
 
 test('view-once extraction recognises photos, videos and locked voice notes', () => {
