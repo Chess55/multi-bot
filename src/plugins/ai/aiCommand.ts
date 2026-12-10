@@ -27,7 +27,7 @@ const AICommand: CommandModule = {
     if (args[0]?.toLowerCase() === "on") {
       await setAIModeEnabled(userId, true);
       await context.socket.sendMessage(context.fromJid, {
-        text: "✅ AI mode ON! All messages will be handled by AI.\n\nUse .aioff to disable AI mode.",
+        text: "✅ AI mode ON! All messages will be handled by Kay.\n\nUse .aioff to disable AI mode.",
       });
       return;
     }
