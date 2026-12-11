@@ -280,17 +280,11 @@ test('the full help menu lists every public command exactly once', async () => {
   // The highlights must not re-list commands in backticks (exactly-once rule).
   assert.ok(!text.includes('`.jenny`'), '.jenny must stay out of the menu');
 
-  // WhatsApp caps media captions at 1,024 characters — the cover must fit or
-  // the phone silently truncates the menu.
-  const captions = sent
-    .map((message) => String(message.payload?.caption ?? ''))
-    .filter(Boolean);
-  for (const caption of captions) {
-    assert.ok(caption.length <= 1024, `cover caption too long: ${caption.length}`);
-  }
-  // Cover (image + caption) first, full command list as text right after.
-  assert.ok(sent.length >= 2, 'menu must send a cover plus the full command list');
-  assert.ok(sent.some((message) => message.payload?.text), 'full list must ride a text message');
+  // The menu must be ONE message carrying the complete list — never split,
+  // never truncated (it cannot ride an image: captions cap at 1,024 chars,
+  // while a plain text message allows 65,536).
+  assert.equal(sent.length, 1, 'menu must be sent as a single message');
+  assert.ok(text.length <= 65536, `menu too long for one message: ${text.length}`);
 
   // Every section box shares one identical bottom border so the menu lines up.
   const bottoms = new Set(text.split('\n').filter((line) => line.startsWith('╰')));

@@ -1,8 +1,5 @@
 import type { CommandModule, CommandConfig } from '../../types/index.js';
 import { getPrefixes, isOwner } from '../../config/botConfig.js';
-import { join } from 'path';
-import { readFileSync } from 'fs';
-import sharp from 'sharp';
 
 const categoryIcons: Record<string, string> = {
   general: '🤖',
@@ -147,23 +144,22 @@ ${boxBottom()}`;
         .filter(cat => categories.has(cat))
         .map(cat => [cat, categories.get(cat)!] as const);
 
-      // ── Cover ────────────────────────────────────────────────────────
-      // WhatsApp caps media captions at 1,024 characters — the old menu was
-      // ~3,900 chars in one caption and got silently truncated mid-list.
-      // The cover (identity + what's new) stays well under that limit; the
-      // full command list rides a normal text message right after it.
-      // The highlights deliberately avoid backtick-quoted command names:
-      // the menu test requires every command exactly once (hidden: never).
+      // ── One message, one complete list ───────────────────────────────
+      // WhatsApp caps media captions at 1,024 characters, so the menu can
+      // never ride an image without being truncated mid-list. It goes out
+      // as a single plain text message instead (consumer limit: 65,536
+      // characters) — header, what's new, every command, all in one bubble.
       const botName = (process.env.BOT_NAME || 'MULTI-BOT').replace(/^"|"$/g, '');
-      const cover =
+      const header =
 `${boxTop(`🤖 *${botName}*`)}
 ┃
 ┃ ✦ *Prefix:* \`${matchedPrefix}\` · *Commands:* ${visibleCount}
 ┃ ✦ *Owner:* Maxmillian
 ┃
-${boxBottom()}
+${boxBottom()}`;
 
-${boxTop(`✨ *WHAT'S NEW*`)}
+      const whatsNew =
+`${boxTop(`✨ *WHAT'S NEW*`)}
 ┃
 ┃ 🎙️ *Voice notes* — talk to Kay, he listens & replies
 ┃ 🧠 *Kay's toolbox* — trivia, lyrics, songs, QR codes,
@@ -173,11 +169,8 @@ ${boxTop(`✨ *WHAT'S NEW*`)}
 ┃ 🗑️ *Anti-delete* — deleted text, media & voice notes
 ┃    come back
 ┃
-${boxBottom()}
+${boxBottom()}`;
 
-⬇️ *Full command list follows*`;
-
-      // ── Command list (text message: far higher limit than a caption) ─
       const sections: string[] = [];
 
       for (const [category, commands] of sortedCategories) {
@@ -204,26 +197,9 @@ ${boxBottom()}
 ${boxBottom()}`,
       );
 
-      const fullList = sections.join('\n\n');
+      const menuText = [header, whatsNew, ...sections].join('\n\n');
 
-      try {
-        const imagePath = join(process.cwd(), 'public', 'menu-banner.png');
-        const imageBuffer = readFileSync(imagePath);
-        const resizedBuffer = await sharp(imageBuffer)
-          .resize(800, 800, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-          .png()
-          .toBuffer();
-        await context.socket.sendMessage(context.fromJid, {
-          image: resizedBuffer,
-          caption: cover,
-        });
-      } catch (err) {
-        console.error(`[help] Failed to load/send image, falling back to text:`, err);
-        await context.socket.sendMessage(context.fromJid, {
-          text: cover,
-        });
-      }
-      await context.socket.sendMessage(context.fromJid, { text: fullList });
+      await context.socket.sendMessage(context.fromJid, { text: menuText });
     }
   },
 };
