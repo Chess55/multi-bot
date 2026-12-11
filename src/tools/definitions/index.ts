@@ -33,6 +33,11 @@ import {
   execute as executeWebSearch,
 } from "./webSearch.js";
 
+import {
+  definition as generateImageDef,
+  execute as executeGenerateImage,
+} from "./generateImage.js";
+
 export const downloadSocialMedia = downloadSocialDef;
 export const downloadYoutube = downloadYoutubeDef;
 export const pinterestSearch = pinterestSearchDef;
@@ -40,6 +45,7 @@ export const galleryDlSticker = galleryDlStickerDef;
 export const pinterestSticker = galleryDlStickerDef;
 export const webFetch = webFetchDef;
 export const webSearch = webSearchDef;
+export const generateImage = generateImageDef;
 
 export {
   executeDownloadSocial,
@@ -48,6 +54,7 @@ export {
   executeGalleryDlSticker,
   executeWebFetch,
   executeWebSearch,
+  executeGenerateImage,
 };
 
 /**
@@ -93,5 +100,10 @@ export const allTools: Array<{
     name: "web_search",
     definition: webSearchDef,
     execute: executeWebSearch,
+  },
+  {
+    name: "generate_image",
+    definition: generateImageDef,
+    execute: executeGenerateImage,
   },
 ];

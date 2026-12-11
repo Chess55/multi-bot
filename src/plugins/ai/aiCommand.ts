@@ -2,7 +2,7 @@ import type { WASocket } from "@whiskeysockets/baileys";
 import type { CommandModule } from "../../types/index.js";
 import type { ToolContext } from "../../types/tools.js";
 import aiService, { AIService } from "../../services/aiService.js";
-import { isOwner } from "../../config/botConfig.js";
+import { isOwner, isJenny } from "../../config/botConfig.js";
 import { getSystemPrompt } from "../../services/systemPrompt.js";
 import { stripToolCallArtifacts } from "../../utils/toolCallFilter.js";
 import {
@@ -25,6 +25,13 @@ const AICommand: CommandModule = {
     const userId = context.simplified?.user_id || context.fromJid;
 
     if (args[0]?.toLowerCase() === "on") {
+      // Kay is Jenny's — only her number may switch him on.
+      if (!isJenny(userId) && !isJenny(context.simplified?.phoneJid)) {
+        await context.socket.sendMessage(context.fromJid, {
+          text: "🔒 Only Jenny can switch Kay on.",
+        });
+        return;
+      }
       await setAIModeEnabled(userId, true);
       await context.socket.sendMessage(context.fromJid, {
         text: "✅ AI mode ON! All messages will be handled by Kay.\n\nUse .aioff to disable AI mode.",
@@ -104,6 +111,14 @@ const AICommand: CommandModule = {
       return;
     }
 
+    // Kay only ever takes instructions from Jenny.
+    if (!isJenny(userId) && !isJenny(context.simplified?.phoneJid)) {
+      await context.socket.sendMessage(context.fromJid, {
+        text: "🔒 Kay only takes instructions from Jenny.",
+      });
+      return;
+    }
+
     if (!aiService.isConfigured()) {
       await context.socket.sendMessage(context.fromJid, {
         text: "❌ AI service belum dikonfigurasi. Hubungi owner bot.",
@@ -117,7 +132,7 @@ const AICommand: CommandModule = {
       await context.socket.sendMessage(context.fromJid, {
         text: `📖 *Cara Penggunaan AI:*
 
-• ${context.simplified?.prefix || "."}ai on - Aktifkan mode AI
+• ${context.simplified?.prefix || "."}ai on - Aktifkan mode AI (hanya Jenny)
 • ${context.simplified?.prefix || "."}ai off - Nonaktifkan mode AI
 • ${context.simplified?.prefix || "."}ai <pertanyaan> - Tanya AI langsung
 • ${context.simplified?.prefix || "."}ai clear - Bersihkan percakapan

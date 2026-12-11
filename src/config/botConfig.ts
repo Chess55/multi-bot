@@ -11,6 +11,8 @@ const __dirname = dirname(__filename);
 
 export interface BotConfig {
   ownerNumbers: string[];
+  /** The only number allowed to switch Kay (the AI) on — Jenny */
+  jennyNumbers: string[];
   prefixes: string[];
   maintenance: boolean;
   maintenanceMessage?: string;
@@ -32,6 +34,7 @@ export function loadConfig(): BotConfig {
   // Default config
   const defaultConfig: BotConfig = {
     ownerNumbers: [],
+    jennyNumbers: [],
     prefixes: ['.'],
     maintenance: false,
     maintenanceMessage: '🔧 Bot is under maintenance. Please try again later.',
@@ -48,6 +51,7 @@ export function loadConfig(): BotConfig {
       const configData = JSON.parse(readFileSync(configPath, 'utf-8'));
       config = {
         ownerNumbers: configData.ownerNumbers || defaultConfig.ownerNumbers,
+        jennyNumbers: configData.jennyNumbers || defaultConfig.jennyNumbers,
         prefixes: configData.prefixes || defaultConfig.prefixes,
         maintenance: configData.maintenance ?? defaultConfig.maintenance,
         maintenanceMessage: configData.maintenanceMessage || defaultConfig.maintenanceMessage,
@@ -67,6 +71,7 @@ export function loadConfig(): BotConfig {
 
   config = {
     ownerNumbers: ownerNumbersEnv.split(',').map(n => n.trim()).filter(n => n.length > 0),
+    jennyNumbers: (process.env.JENNY_NUMBERS || '').split(',').map(n => n.trim()).filter(n => n.length > 0),
     prefixes: prefixesEnv.split(',').map(p => p.trim()).filter(p => p.length > 0),
     maintenance: process.env.MAINTENANCE === 'true',
     maintenanceMessage: process.env.MAINTENANCE_MESSAGE || defaultConfig.maintenanceMessage,
@@ -89,6 +94,27 @@ export function getPrefixes(): string[] {
 export function isOwner(jid: string): boolean {
   const ownerNumbers = getOwnerNumbers();
   return ownerNumbers.some(owner => jid.includes(owner) || owner.includes(jid));
+}
+
+/** Digits of the user part of a JID (or of a bare number): "233…:12@lid" → "" for LIDs. */
+function digitsOf(value?: string | null): string {
+  if (!value) return '';
+  const user = value.split('@')[0].split(':')[0];
+  return user.replace(/\D/g, '');
+}
+
+/**
+ * True for Jenny — the only person allowed to switch Kay on.
+ * Accepts a phone-number JID (with or without a device suffix) or a bare
+ * number. Privacy ids (LIDs) never match: pass the alternate phone JID.
+ */
+export function isJenny(jid?: string | null): boolean {
+  const sender = digitsOf(jid);
+  if (!sender) return false;
+  return loadConfig().jennyNumbers
+    .map(digitsOf)
+    .filter(Boolean)
+    .some((n) => sender === n || sender.endsWith(n));
 }
 
 /**
@@ -140,6 +166,7 @@ export default {
   getOwnerNumbers,
   getPrefixes,
   isOwner,
+  isJenny,
   isMaintenance,
   getMaintenanceMessage,
 };

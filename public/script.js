@@ -23,8 +23,7 @@ function createParticles() {
 // ── Animated Title ─────────────────────────────────────
 function animateTitle() {
     const words = [
-        { el: document.getElementById('wordLight'), text: 'LIGHT', startDelay: 0 },
-        { el: document.getElementById('wordYagami'), text: 'YAGAMI', startDelay: 500 }
+        { el: document.getElementById('wordKay'), text: 'KAY', startDelay: 0 }
     ];
     words.forEach(({ el, text, startDelay }) => {
         if (!el) return;

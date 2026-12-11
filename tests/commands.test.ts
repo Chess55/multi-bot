@@ -11,6 +11,9 @@ import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js'
 import { formatDeletedReport } from '../src/services/deletedMessages.js';
 import { detectMessageType } from '../src/utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../src/utils/jid.js';
+import { isJenny } from '../src/config/botConfig.js';
+import { addressesKay } from '../src/utils/kayTrigger.js';
+import { allTools } from '../src/tools/definitions/index.js';
 import { classifyYtDlpFailure, describeYtDlpFailure } from '../src/utils/ytdlp.js';
 
 // The settings commands write into data/*.json. Snapshot those files so a test
@@ -282,6 +285,55 @@ test('.jenny sends a sweet note with love emojis and stays out of the menu', asy
   const text = String(sent[0].payload?.text || '');
   assert.match(text, /Jenny/);
   assert.match(text, /[💖❤️🌹💕💘🥰😘💞💝💐]/u, 'the note must carry love emojis');
+});
+
+test('only Jenny can switch Kay on', async () => {
+  // config.json names her number; nobody else matches.
+  assert.equal(isJenny('233545786628@s.whatsapp.net'), true, 'Jenny herself');
+  assert.equal(isJenny('233545786628:7@s.whatsapp.net'), true, 'device suffix is ignored');
+  assert.equal(isJenny('233545786628'), true, 'a bare number counts');
+  assert.equal(isJenny('999888777666@s.whatsapp.net'), false, 'anyone else is refused');
+  assert.equal(isJenny('18150198332185@lid'), false, 'a privacy id never matches');
+  assert.equal(isJenny(undefined), false);
+
+  const entry = byName.get('ai');
+  assert.ok(entry, '.ai must exist');
+
+  const { sent, context } = createHarness('test-ai-on');
+  context.simplified.user_id = '999888777666@s.whatsapp.net';
+  await entry.module.handler(context, ['on']);
+
+  assert.equal(sent.length, 1, 'the refusal is the only message sent');
+  assert.match(String(sent[0].payload?.text || ''), /Only Jenny/i);
+});
+
+test('Kay only wakes up when Jenny actually calls his name', () => {
+  assert.equal(addressesKay("Kay, what's the time?"), true);
+  assert.equal(addressesKay('kay what is the date today'), true);
+  assert.equal(addressesKay('Hey KAY! generate an image of a cat'), true);
+
+  assert.equal(addressesKay('okay'), false, '"okay" must never wake Kay');
+  assert.equal(addressesKay('kayak trip tomorrow'), false, '"kayak" contains kay but does not call him');
+  assert.equal(addressesKay('thanks for the food'), false, 'her ordinary chat stays unanswered');
+  assert.equal(addressesKay(''), false);
+  assert.equal(addressesKay(null), false);
+});
+
+test('the AI can draw pictures, and only Jenny can ask', async () => {
+  assert.ok(
+    allTools.some((tool) => tool.name === 'generate_image'),
+    'generate_image must be registered for the AI',
+  );
+
+  const entry = byName.get('ai');
+  assert.ok(entry, '.ai must exist');
+
+  const { sent, context } = createHarness('test-ai-ask');
+  context.simplified.user_id = '999888777666@s.whatsapp.net';
+  await entry.module.handler(context, ['hello']);
+
+  assert.equal(sent.length, 1, 'a stranger gets exactly one refusal');
+  assert.match(String(sent[0].payload?.text || ''), /Jenny/i);
 });
 
 test('view-once extraction recognises photos, videos and locked voice notes', () => {

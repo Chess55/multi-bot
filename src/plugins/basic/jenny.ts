@@ -37,7 +37,7 @@ const jennyCmd: CommandModule = {
     const note = SWEET_NOTES[Math.floor(Math.random() * SWEET_NOTES.length)];
 
     await context.socket.sendMessage(context.fromJid, {
-      text: `${affection()}\n\n${note}\n\n${affection()}`,
+      text: `${affection()}\n\n${note}\n\n— Kay\n${affection()}`,
     });
   },
 };

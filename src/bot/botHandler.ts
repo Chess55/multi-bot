@@ -3,7 +3,7 @@ import type { BaileysEventMap } from '@whiskeysockets/baileys';
 import { getStatusSettings } from '../services/statusSettings.js';
 import PluginManager from '../plugins/pluginManager.js';
 import { detectSocialMediaLink, downloadFromSocialMedia } from './autoDownload.js';
-import { getPrefixes, isMaintenance, getMaintenanceMessage, isOwner, isSelfOnly, getPublicCommands, isPublicInGroups, isOwnerAccount, HOST_ONLY_COMMANDS } from '../config/botConfig.js';
+import { getPrefixes, isMaintenance, getMaintenanceMessage, isOwner, isJenny, isSelfOnly, getPublicCommands, isPublicInGroups, isOwnerAccount, HOST_ONLY_COMMANDS } from '../config/botConfig.js';
 import { isAIModeEnabled } from '../plugins/ai/aiCommand.js';
 import { isAIModeEnabled as isAIModeEnabledAsync, initAIModePersistence } from '../services/aiModePersistence.js';
 import { isAIGroupEnabled, initAIGroupToggle } from '../services/groupToggle.js';
@@ -17,6 +17,7 @@ import { log } from '../utils/logger.js';
 import { resolveChatJid } from '../utils/chatTarget.js';
 import { detectMessageType } from '../utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../utils/jid.js';
+import { addressesKay } from '../utils/kayTrigger.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
 import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
@@ -134,6 +135,19 @@ export class BotHandler {
     } catch (error) {
       log.error(`[${this.sessionId}] ❌ Failed to unload plugins:`, error as object);
     }
+  }
+
+  /**
+   * True when the message was actually written by Jenny. Anything the
+   * bot's own account sends (fromMe) is never hers, so the AI never
+   * answers messages that were sent *to* her.
+   */
+  private senderIsJenny(simplified: ReturnType<typeof this.simplified>): boolean {
+    if (simplified.fromMe) {
+      const self = this.socket.user?.id?.split(':')[0];
+      return isJenny(self ? `${self}@s.whatsapp.net` : undefined);
+    }
+    return isJenny(simplified.phoneJid || simplified.user_id || simplified.from);
   }
 
   private async getGroupName(jid: string): Promise<string | null> {
@@ -318,6 +332,8 @@ export class BotHandler {
       user_id,
       pushName,
       groupName,
+      /** Phone-number JID of the sender, even when the key carries a LID */
+      phoneJid: senderJidFromKey(msg.key),
       isMedia,
       isAudio,
       isImage,
@@ -660,22 +676,45 @@ export class BotHandler {
       }
 
       if (!simplified.fromMe) {
+        // Jenny (the only person who may switch Kay on) always gets through,
+        // even while the bot is running in self-only mode.
+        const jennySender =
+          isJenny(simplified.user_id) ||
+          isJenny(simplified.phoneJid) ||
+          isJenny(simplified.from);
+
         // Self-only mode: ignore everyone else completely
-        if (isSelfOnly()) return;
+        if (isSelfOnly() && !jennySender) return;
 
         // Other people: commands only, in DMs only (unless publicInGroups)
-        if (simplified.isGroup && !isPublicInGroups()) return;
-        if (!simplified.isCmd || !simplified.command) return;
+        if (simplified.isGroup && !isPublicInGroups() && !jennySender) return;
 
-        const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
-        if (resolved && !getPublicCommands().includes(resolved)) {
-          log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
-          if (simplified.from) {
-            await this.socket.sendMessage(simplified.from, {
-              text: `🔒 *.${simplified.command}* is only available to the bot owner.\n\nSend *.menu* to see what you can use.`,
-            });
+        if (!simplified.isCmd || !simplified.command) {
+          // Plain chat messages only reach the bot from the bot's own account
+          // or from Jenny (who talks to Kay).
+          if (!jennySender) return;
+        } else {
+          const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
+
+          if (resolved && HOST_ONLY_COMMANDS.includes(resolved)) {
+            log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (host-only)`);
+            if (simplified.from) {
+              await this.socket.sendMessage(simplified.from, {
+                text: `🔒 *.${simplified.command}* is only available to the bot owner.`,
+              });
+            }
+            return;
           }
-          return;
+
+          if (resolved && !jennySender && !getPublicCommands().includes(resolved)) {
+            log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
+            if (simplified.from) {
+              await this.socket.sendMessage(simplified.from, {
+                text: `🔒 *.${simplified.command}* is only available to the bot owner.\n\nSend *.menu* to see what you can use.`,
+              });
+            }
+            return;
+          }
         }
       }
 
@@ -976,9 +1015,10 @@ export class BotHandler {
               false;
           }
 
-          const isCalled = body?.toLowerCase() ? /(^|\s)(bot\b|bang\s*bot\b|kak\s*bot\b|mas\s*bot\b|staz\b)/i.test(body) : false;
+          const isCalled = body?.toLowerCase() ? /(^|\s)(bot\b|bang\s*bot\b|kak\s*bot\b|mas\s*bot\b|staz\b|kay\b)/i.test(body) : false;
 
-          if ((isBotMentioned || isReplyToBot || isCalled || tagAll) && isAIGroupEnabled(from)) {
+          // Kay only ever answers Jenny herself, never anyone else in the group.
+          if ((isBotMentioned || isReplyToBot || isCalled || tagAll) && isAIGroupEnabled(from) && this.senderIsJenny(simplified)) {
             // ── Daily limit: group AI ─────────────────────────────────
             if (user_id && !(simplified.fromMe || isOwner(user_id)) && premiumService.isGroupAiLimitEnabled()) {
               const groupAiCheck = await premiumService.checkGroupAiLimit(user_id);
@@ -1020,7 +1060,11 @@ export class BotHandler {
           const targetUserId = user_id || simplified.from || '';
           // Dua lapis: sync cache (no overhead) || async DB fallback (cold cache)
           const aiEnabled = isAIModeEnabled(targetUserId) || await isAIModeEnabledAsync(targetUserId);
-          if (aiEnabled && body) {
+          // Kay answers only messages Jenny wrote herself, and only when she
+          // calls for him ("Kay, what's the time?"). Messages other people
+          // send to her — and her own ordinary chat — never wake him up.
+          const forKay = this.senderIsJenny(simplified) && addressesKay(body);
+          if (aiEnabled && body && forKay) {
             // Reject image/video/audio messages — current AI model doesn't support media input
             if (simplified.isImage || simplified.isVideo || simplified.isAudio || simplified.isSticker) {
               await this.socket.sendMessage(from, {
