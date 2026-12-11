@@ -111,6 +111,14 @@ const AICommand: CommandModule = {
       return;
     }
 
+    // Kay only ever takes instructions from Jenny.
+    if (!isJenny(userId) && !isJenny(context.simplified?.phoneJid)) {
+      await context.socket.sendMessage(context.fromJid, {
+        text: "🔒 Kay only takes instructions from Jenny.",
+      });
+      return;
+    }
+
     if (!aiService.isConfigured()) {
       await context.socket.sendMessage(context.fromJid, {
         text: "❌ AI service belum dikonfigurasi. Hubungi owner bot.",
