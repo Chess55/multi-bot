@@ -5,7 +5,7 @@ const antiDeleteCmd: CommandModule = {
   config: {
     name: 'antidelete',
     aliases: ['antidel', 'keepdeleted'],
-    description: 'Recover messages that were deleted for everyone',
+    description: 'Recover messages deleted for everyone — text, photos, videos and voice notes',
     usage: '.antidelete [on|off]',
     category: 'tools',
   },
@@ -17,7 +17,7 @@ const antiDeleteCmd: CommandModule = {
 
     await context.socket.sendMessage(context.fromJid, {
       text: next
-        ? '🗑️ *Anti-delete is ON*\n\nWhen someone deletes a message for everyone, the bot will save it and send you a report — text, sender, and the original timestamp — in your own *Message yourself* chat.\n\nOnly messages the bot has seen in the last 24 hours can be recovered.\n\nTurn off: *.antidelete off*'
+        ? '🗑️ *Anti-delete is ON*\n\nWhen someone deletes a message for everyone, the bot will save it and send you a report — text, photos, videos, voice notes, sender and the original timestamp — in your own *Message yourself* chat.\n\nOnly messages the bot has seen in the last 24 hours can be recovered.\n\nTurn off: *.antidelete off*'
         : '🗑️ *Anti-delete is OFF*\n\nDeleted messages will no longer be recovered. Messages already saved stay available with *.deleted*.',
     });
   },

@@ -273,6 +273,12 @@ test('the full help menu lists every public command exactly once', async () => {
 
   assert.ok(text.includes('`.music`'), 'music missing from menu');
   assert.ok(text.includes('`.vv`'), 'vv missing from menu');
+  assert.ok(text.includes("WHAT'S NEW"), 'what-is-new section missing from menu');
+  assert.ok(text.includes('Voice notes'), 'voice-note feature missing from menu');
+  assert.ok(text.includes('Auto view-once'), 'auto view-once feature missing from menu');
+  assert.ok(text.includes('Anti-delete'), 'anti-delete feature missing from menu');
+  // The highlights must not re-list commands in backticks (exactly-once rule).
+  assert.ok(!text.includes('`.jenny`'), '.jenny must stay out of the menu');
 });
 
 test('.jenny sends a sweet note with love emojis and stays out of the menu', async () => {
