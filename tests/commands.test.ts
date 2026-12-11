@@ -259,7 +259,11 @@ test('the full help menu lists every public command exactly once', async () => {
 
   for (const { file, module } of commands) {
     if (module.config.ownerOnly) continue; // hidden from non-owner menus by design
-    const mentions = text.split(`\`.${module.config.name}\``).length - 1;
+    // Commands are listed vertically with no backticks now, so count plain
+    // occurrences bounded by non-word chars (`.ai` must not match `.aigroup`).
+    const escaped = module.config.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const mentions =
+      text.match(new RegExp(`(?<![A-Za-z0-9_])\\.${escaped}(?![A-Za-z0-9_])`, 'g'))?.length ?? 0;
     if (module.config.hidden) {
       assert.equal(mentions, 0, `${file}: ${module.config.name} is hidden and must not be listed`);
       continue;
@@ -271,10 +275,10 @@ test('the full help menu lists every public command exactly once', async () => {
     );
   }
 
-  assert.ok(text.includes('`.music`'), 'music missing from menu');
-  assert.ok(text.includes('`.vv`'), 'vv missing from menu');
+  assert.ok(text.includes('.music'), 'music missing from menu');
+  assert.ok(text.includes('.vv'), 'vv missing from menu');
   // Hidden commands stay out (the exactly-once loop also checks this).
-  assert.ok(!text.includes('`.jenny`'), '.jenny must stay out of the menu');
+  assert.ok(!text.includes('.jenny'), '.jenny must stay out of the menu');
 
   // One message: the flyer carries the complete list in its caption, and
   // WhatsApp caps media captions at 1,024 characters — never truncated.
@@ -284,8 +288,13 @@ test('the full help menu lists every public command exactly once', async () => {
   assert.ok(caption.length <= 1024, `caption too long: ${caption.length}`);
   assert.ok(sent[0].payload?.image, 'the flyer image must be attached');
 
-  // Command explanation text is gone — names only, to make room.
+  // Command explanation text is gone — names only, stacked vertically.
   assert.ok(!text.includes('Show all available commands'), 'descriptions must be removed');
+  // No backticks anywhere in the menu.
+  assert.ok(!text.includes('`'), 'menu must not use backticks');
+  // The bot displays as its configured name (Light Yagami), never the
+  // assistant persona's name.
+  assert.ok(!/\bkay\b/i.test(text), 'menu must not mention the persona name');
 });
 
 test('.jenny sends a sweet note with love emojis and stays out of the menu', async () => {
