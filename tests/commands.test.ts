@@ -393,6 +393,39 @@ test('Kay has his Jarvis layer: reminders, news and jokes', () => {
   }
 });
 
+test('Kay has the open-source fun layer: trivia, lyrics, thesaurus, facts, advice, songs, QR and pets', () => {
+  const expected = [
+    'get_trivia',
+    'get_lyrics',
+    'find_synonyms',
+    'get_random_fact',
+    'get_advice',
+    'search_song',
+    'generate_qr',
+    'random_animal_image',
+  ];
+  const names = new Set(allTools.map((tool) => tool.name));
+  for (const name of expected) {
+    assert.ok(names.has(name), `tool "${name}" must be registered`);
+  }
+});
+
+test('every registered tool has a unique name and a usable definition', () => {
+  const names = allTools.map((tool) => tool.name);
+  assert.equal(new Set(names).size, names.length, 'tool names must be unique');
+  for (const tool of allTools) {
+    assert.ok(tool.definition.function.description.length > 10, `${tool.name} needs a description`);
+    assert.equal(tool.definition.function.parameters.type, 'object', `${tool.name} needs object params`);
+    assert.equal(typeof tool.execute, 'function', `${tool.name} needs an execute function`);
+  }
+});
+
+test('random fact markdown links are flattened', async () => {
+  const { stripMarkdownLinks } = await import('../src/tools/definitions/getRandomFact.js');
+  const plain = stripMarkdownLinks('Fact text here ([source](https://example.com/page))');
+  assert.equal(plain, 'Fact text here (source)');
+});
+
 test('reminders are stored, listed and cancelled', async () => {
   const set = allTools.find((tool) => tool.name === 'set_reminder')!;
   const list = allTools.find((tool) => tool.name === 'list_reminders')!;

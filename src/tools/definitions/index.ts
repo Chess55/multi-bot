@@ -103,6 +103,46 @@ import {
   execute as executeTellJoke,
 } from "./tellJoke.js";
 
+import {
+  definition as getTriviaDef,
+  execute as executeGetTrivia,
+} from "./getTrivia.js";
+
+import {
+  definition as getLyricsDef,
+  execute as executeGetLyrics,
+} from "./getLyrics.js";
+
+import {
+  definition as findSynonymsDef,
+  execute as executeFindSynonyms,
+} from "./findSynonyms.js";
+
+import {
+  definition as getRandomFactDef,
+  execute as executeGetRandomFact,
+} from "./getRandomFact.js";
+
+import {
+  definition as getAdviceDef,
+  execute as executeGetAdvice,
+} from "./getAdvice.js";
+
+import {
+  definition as searchSongDef,
+  execute as executeSearchSong,
+} from "./searchSong.js";
+
+import {
+  definition as generateQrDef,
+  execute as executeGenerateQr,
+} from "./generateQr.js";
+
+import {
+  definition as randomAnimalImageDef,
+  execute as executeRandomAnimalImage,
+} from "./randomAnimalImage.js";
+
 export const downloadSocialMedia = downloadSocialDef;
 export const downloadYoutube = downloadYoutubeDef;
 export const pinterestSearch = pinterestSearchDef;
@@ -235,5 +275,45 @@ export const allTools: Array<{
     name: "tell_joke",
     definition: tellJokeDef,
     execute: executeTellJoke,
+  },
+  {
+    name: "get_trivia",
+    definition: getTriviaDef,
+    execute: executeGetTrivia,
+  },
+  {
+    name: "get_lyrics",
+    definition: getLyricsDef,
+    execute: executeGetLyrics,
+  },
+  {
+    name: "find_synonyms",
+    definition: findSynonymsDef,
+    execute: executeFindSynonyms,
+  },
+  {
+    name: "get_random_fact",
+    definition: getRandomFactDef,
+    execute: executeGetRandomFact,
+  },
+  {
+    name: "get_advice",
+    definition: getAdviceDef,
+    execute: executeGetAdvice,
+  },
+  {
+    name: "search_song",
+    definition: searchSongDef,
+    execute: executeSearchSong,
+  },
+  {
+    name: "generate_qr",
+    definition: generateQrDef,
+    execute: executeGenerateQr,
+  },
+  {
+    name: "random_animal_image",
+    definition: randomAnimalImageDef,
+    execute: executeRandomAnimalImage,
   },
 ];
