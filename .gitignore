@@ -56,6 +56,7 @@ view_once_media/
 # Recovered deleted messages and media (contains personal chat content)
 data/deleted-messages.json
 data/anti-delete-settings.json
+data/kay-memory.json
 deleted_media/
 data/media/
 data/view-once-media/

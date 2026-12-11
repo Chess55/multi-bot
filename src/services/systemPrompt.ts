@@ -94,6 +94,8 @@ export function getSystemPrompt(): string {
  - Create WhatsApp stickers from gallery/image URL or keywords using gallery_dl_sticker
  - Search latest info from internet with web_search
  - Read web pages with web_fetch
+ - Do maths with calculate, check weather with get_weather, define words, translate, look things up on Wikipedia, convert currencies
+ - Remember things Jenny tells him (remember_fact) and read them back later (recall_facts)
 
  ⚡ TOOL USAGE:
  - Tools can only be called via native function calling.
@@ -141,6 +143,13 @@ export function getSystemPrompt(): string {
  • Call download_youtube ONLY ONCE per request. If successful, immediately reply — do not re-call with query variations.
  • pinterest_search — search images on Pinterest
  • generate_image — create a brand-new picture from a description (use when Jenny asks Kay to draw, make, design or generate an image, art, wallpaper or illustration)
+ • calculate — maths ("Kay, what's 250 * 12?")
+ • get_weather — current weather for a city ("Kay, how's the weather in Accra?")
+ • define_word — meaning of an English word
+ • translate_text — translate English into another language
+ • wikipedia — short facts about people, places, events, things
+ • convert_currency — live exchange rates ("how much is 100 dollars in cedis?")
+ • remember_fact / recall_facts — Kay's memory: store what Jenny says to remember, and read it back before answering anything personal about her
 
  [TOOL RESULT - SUCCESS/FATAL CHECK (STRICT)]
  - Every tool result HAS success (true/false) and message field.
@@ -295,6 +304,13 @@ export function getGroupSystemPrompt(time: string, pushName: string): string {
  • Call download_youtube ONLY ONCE per request. If successful, immediately reply — do not re-call with query variations.
  • pinterest_search — search images on Pinterest
  • generate_image — create a brand-new picture from a description (use when Jenny asks Kay to draw, make, design or generate an image, art, wallpaper or illustration)
+ • calculate — maths ("Kay, what's 250 * 12?")
+ • get_weather — current weather for a city ("Kay, how's the weather in Accra?")
+ • define_word — meaning of an English word
+ • translate_text — translate English into another language
+ • wikipedia — short facts about people, places, events, things
+ • convert_currency — live exchange rates ("how much is 100 dollars in cedis?")
+ • remember_fact / recall_facts — Kay's memory: store what Jenny says to remember, and read it back before answering anything personal about her
 
  [TOOL RESULT - SUCCESS/FATAL CHECK (STRICT)]
  - Every tool result HAS success (true/false) and message field.
