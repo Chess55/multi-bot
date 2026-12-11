@@ -293,6 +293,8 @@ test('the full help menu lists every public command exactly once', async () => {
   assert.ok(!text.includes('Show all available commands'), 'descriptions must be removed');
   // No backticks anywhere in the menu.
   assert.ok(!text.includes('`'), 'menu must not use backticks');
+  // The owner's watermark signs the menu.
+  assert.ok(text.includes('— *Maxmillian*'), 'owner watermark missing from menu');
   // The bot displays as its configured name (Light Yagami), never the
   // assistant persona's name.
   assert.ok(!/\bkay\b/i.test(text), 'menu must not mention the persona name');
