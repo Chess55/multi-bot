@@ -273,22 +273,19 @@ test('the full help menu lists every public command exactly once', async () => {
 
   assert.ok(text.includes('`.music`'), 'music missing from menu');
   assert.ok(text.includes('`.vv`'), 'vv missing from menu');
-  assert.ok(text.includes("WHAT'S NEW"), 'what-is-new section missing from menu');
-  assert.ok(text.includes('Voice notes'), 'voice-note feature missing from menu');
-  assert.ok(text.includes('Auto view-once'), 'auto view-once feature missing from menu');
-  assert.ok(text.includes('Anti-delete'), 'anti-delete feature missing from menu');
-  // The highlights must not re-list commands in backticks (exactly-once rule).
+  // Hidden commands stay out (the exactly-once loop also checks this).
   assert.ok(!text.includes('`.jenny`'), '.jenny must stay out of the menu');
 
-  // The menu must be ONE message carrying the complete list — never split,
-  // never truncated (it cannot ride an image: captions cap at 1,024 chars,
-  // while a plain text message allows 65,536).
+  // One message: the flyer carries the complete list in its caption, and
+  // WhatsApp caps media captions at 1,024 characters — never truncated.
   assert.equal(sent.length, 1, 'menu must be sent as a single message');
-  assert.ok(text.length <= 65536, `menu too long for one message: ${text.length}`);
+  const caption = String(sent[0].payload?.caption ?? '');
+  assert.ok(caption.length > 0, 'menu must ride the flyer as a caption');
+  assert.ok(caption.length <= 1024, `caption too long: ${caption.length}`);
+  assert.ok(sent[0].payload?.image, 'the flyer image must be attached');
 
-  // Every section box shares one identical bottom border so the menu lines up.
-  const bottoms = new Set(text.split('\n').filter((line) => line.startsWith('╰')));
-  assert.equal(bottoms.size, 1, `box bottoms differ: ${[...bottoms].join(' | ')}`);
+  // Command explanation text is gone — names only, to make room.
+  assert.ok(!text.includes('Show all available commands'), 'descriptions must be removed');
 });
 
 test('.jenny sends a sweet note with love emojis and stays out of the menu', async () => {

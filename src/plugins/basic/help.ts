@@ -1,5 +1,8 @@
 import type { CommandModule, CommandConfig } from '../../types/index.js';
 import { getPrefixes, isOwner } from '../../config/botConfig.js';
+import { join } from 'path';
+import { readFileSync } from 'fs';
+import sharp from 'sharp';
 
 const categoryIcons: Record<string, string> = {
   general: '🤖',
@@ -144,62 +147,51 @@ ${boxBottom()}`;
         .filter(cat => categories.has(cat))
         .map(cat => [cat, categories.get(cat)!] as const);
 
-      // ── One message, one complete list ───────────────────────────────
-      // WhatsApp caps media captions at 1,024 characters, so the menu can
-      // never ride an image without being truncated mid-list. It goes out
-      // as a single plain text message instead (consumer limit: 65,536
-      // characters) — header, what's new, every command, all in one bubble.
+      // ── One message: flyer + complete command list in its caption ────
+      // WhatsApp caps media captions at 1,024 characters, so the caption
+      // carries command NAMES only, grouped by category — no descriptions,
+      // no aliases (`.help <cmd>` still shows both on demand). This keeps
+      // the whole menu in the same bubble as the flyer, never truncated.
       const botName = (process.env.BOT_NAME || 'MULTI-BOT').replace(/^"|"$/g, '');
-      const header =
-`${boxTop(`🤖 *${botName}*`)}
-┃
-┃ ✦ *Prefix:* \`${matchedPrefix}\` · *Commands:* ${visibleCount}
-┃ ✦ *Owner:* Maxmillian
-┃
-${boxBottom()}`;
+      const header = `🤖 *${botName}* — ${visibleCount} commands · prefix \`${matchedPrefix}\``;
 
-      const whatsNew =
-`${boxTop(`✨ *WHAT'S NEW*`)}
-┃
-┃ 🎙️ *Voice notes* — talk to Kay, he listens & replies
-┃ 🧠 *Kay's toolbox* — trivia, lyrics, songs, QR codes,
-┃    pet pictures, jokes, facts, advice, reminders, news
-┃ 👁️ *Auto view-once* — locked photos, videos & voice
-┃    notes save automatically
-┃ 🗑️ *Anti-delete* — deleted text, media & voice notes
-┃    come back
-┃
-${boxBottom()}`;
+      const body = sortedCategories
+        .map(([category, commands]) => {
+          const icon = categoryIcons[category] || '📁';
+          const catName = category.charAt(0).toUpperCase() + category.slice(1);
+          const names = commands
+            .map(cmd => `\`${matchedPrefix}${cmd.config.name}\``)
+            .join(' · ');
+          return `${icon} *${catName}*\n${names}`;
+        })
+        .join('\n\n');
 
-      const sections: string[] = [];
+      const caption = `${header}\n\n${body}`;
+      const CAPTION_LIMIT = 1024;
 
-      for (const [category, commands] of sortedCategories) {
-        const icon = categoryIcons[category] || '📁';
-        const catName = category.charAt(0).toUpperCase() + category.slice(1);
+      try {
+        const flyerPath = join(process.cwd(), 'public', 'menu-flyer.jpg');
+        const flyerBuffer = await sharp(readFileSync(flyerPath))
+          .resize(1000, 1200, { fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 85 })
+          .toBuffer();
 
-        const lines = commands.map(cmd => {
-          const aliases = cmd.config.aliases?.length
-            ? ` _(${cmd.config.aliases.slice(0, 2).join(', ')}${cmd.config.aliases.length > 2 ? ',...' : ''})_`
-            : '';
-          return `┃ ✦ \`${matchedPrefix}${cmd.config.name}\`${aliases} — ${cmd.config.description}`;
-        });
-
-        sections.push(`${boxTop(`${icon} *${catName}*`)}\n┃\n${lines.join('\n')}\n┃\n${boxBottom()}`);
+        if (caption.length <= CAPTION_LIMIT) {
+          await context.socket.sendMessage(context.fromJid, {
+            image: flyerBuffer,
+            caption,
+          });
+        } else {
+          // Safety valve: if new commands ever push the list past the
+          // caption limit, never truncate silently — ship the flyer with a
+          // stub caption and the complete list as a text message after it.
+          await context.socket.sendMessage(context.fromJid, { image: flyerBuffer });
+          await context.socket.sendMessage(context.fromJid, { text: caption });
+        }
+      } catch (err) {
+        console.error(`[help] Failed to load flyer, sending menu as text:`, err);
+        await context.socket.sendMessage(context.fromJid, { text: caption });
       }
-
-      sections.push(
-`${boxTop(`📌 *INFO*`)}
-┃
-┃ ✦ *Session:* ${context.sessionId}
-┃ ✦ *Prefix:* \`${matchedPrefix}\`
-┃ ✦ *Owner:* Maxmillian
-┃
-${boxBottom()}`,
-      );
-
-      const menuText = [header, whatsNew, ...sections].join('\n\n');
-
-      await context.socket.sendMessage(context.fromJid, { text: menuText });
     }
   },
 };
