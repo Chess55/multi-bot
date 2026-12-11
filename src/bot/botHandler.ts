@@ -18,6 +18,7 @@ import { resolveChatJid } from '../utils/chatTarget.js';
 import { detectMessageType } from '../utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../utils/jid.js';
 import { addressesKay } from '../utils/kayTrigger.js';
+import { initReminders } from '../utils/reminders.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
 import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
@@ -123,6 +124,11 @@ export class BotHandler {
       await this.pluginManager.loadPlugins();
       await initAIGroupToggle();
       await initAIModePersistence();
+      // Kay's Jarvis layer: reminders/timers fire from here, into the chat
+      // that asked for them, even across restarts.
+      await initReminders(async (chatId, text) => {
+        await this.socket.sendMessage(chatId, { text });
+      });
     } catch (error) {
       log.error(`[${this.sessionId}] ❌ Failed to load plugins:`, error as object);
       // Don't throw — allow the bot to run even if plugin loading partially fails

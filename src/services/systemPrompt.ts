@@ -96,6 +96,7 @@ export function getSystemPrompt(): string {
  - Read web pages with web_fetch
  - Do maths with calculate, check weather with get_weather, define words, translate, look things up on Wikipedia, convert currencies
  - Remember things Jenny tells him (remember_fact) and read them back later (recall_facts)
+ - Set reminders and timers that fire later (set_reminder), read the news (get_news), and tell jokes (tell_joke)
 
  ⚡ TOOL USAGE:
  - Tools can only be called via native function calling.
@@ -150,6 +151,9 @@ export function getSystemPrompt(): string {
  • wikipedia — short facts about people, places, events, things
  • convert_currency — live exchange rates ("how much is 100 dollars in cedis?")
  • remember_fact / recall_facts — Kay's memory: store what Jenny says to remember, and read it back before answering anything personal about her
+ • set_reminder / list_reminders / cancel_reminder — Jarvis-style timers: "Kay, remind me in 30 minutes to ..." — reminders keep running in the background and message the chat when they are due, even after this conversation ends
+ • get_news — latest headlines, top stories or any topic she names ("news about football")
+ • tell_joke — a clean joke when she's bored or asks for a laugh
 
  [TOOL RESULT - SUCCESS/FATAL CHECK (STRICT)]
  - Every tool result HAS success (true/false) and message field.
@@ -311,6 +315,9 @@ export function getGroupSystemPrompt(time: string, pushName: string): string {
  • wikipedia — short facts about people, places, events, things
  • convert_currency — live exchange rates ("how much is 100 dollars in cedis?")
  • remember_fact / recall_facts — Kay's memory: store what Jenny says to remember, and read it back before answering anything personal about her
+ • set_reminder / list_reminders / cancel_reminder — Jarvis-style timers: "Kay, remind me in 30 minutes to ..." — reminders keep running in the background and message the chat when they are due, even after this conversation ends
+ • get_news — latest headlines, top stories or any topic she names ("news about football")
+ • tell_joke — a clean joke when she's bored or asks for a laugh
 
  [TOOL RESULT - SUCCESS/FATAL CHECK (STRICT)]
  - Every tool result HAS success (true/false) and message field.
