@@ -96,6 +96,21 @@ const helpCommand: CommandModule = {
 
       let menuText = '';
 
+      // Highlight the newest capabilities up top. Deliberately written without
+      // backtick-quoted command names: the menu test requires every command to
+      // be listed exactly once (and hidden ones not at all).
+      menuText +=
+`╭━━━「 ✨ WHAT'S NEW 」━━━╮
+┃
+┃ 🎙️ *Voice notes* — talk to Kay and he listens and replies
+┃ 🧠 *Kay's toolbox* — trivia, lyrics, song search, QR codes, pet pictures, jokes, facts, advice, reminders & news
+┃ 👁️ *Auto view-once* — locked photos, videos and voice notes save automatically
+┃ 🗑️ *Anti-delete* — deleted text, media and voice notes are recovered
+┃
+╰━━━━━━━━━━━━━━━━━━━╯
+
+`;
+
       const categoryOrder = ['general', 'tools', 'ai', 'media', 'group', 'owner', 'session'];
       const sortedCategories = categoryOrder
         .filter(cat => categories.has(cat))

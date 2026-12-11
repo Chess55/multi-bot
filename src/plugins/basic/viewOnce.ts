@@ -610,7 +610,7 @@ const vvCmd: CommandModule = {
   config: {
     name: 'vv',
     aliases: ['viewonce'],
-    description: 'Save view once media to your Message yourself chat',
+    description: 'Save view-once photos, videos and voice notes to your Message yourself chat',
     usage: '.vv (reply to a view once message)',
     category: 'tools',
   },

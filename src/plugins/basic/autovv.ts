@@ -5,7 +5,7 @@ const autovvCmd: CommandModule = {
   config: {
     name: 'autovv',
     aliases: ['autoviewonce', 'vvauto'],
-    description: 'Automatically save view-once media to your Message yourself chat',
+    description: 'Auto-save view-once photos, videos and voice notes to your Message yourself chat',
     usage: '.autovv [on|off]',
     category: 'tools',
   },
