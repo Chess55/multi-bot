@@ -19,6 +19,9 @@ interface CommandEntry {
   plugin: string;
 }
 
+/** Owner's watermark, signed at the bottom of every menu. */
+const OWNER_NAME = process.env.OWNER_NAME || 'Maxmillian';
+
 /**
  * ── Box styling ───────────────────────────────────────────────────────
  * Every section header is drawn as a box of the SAME rendered width so the
@@ -115,7 +118,12 @@ export function buildMenuCaption(
     })
     .join('\n\n');
 
-  return `${header}\n\n${body}`;
+  // Owner's watermark — signs every menu (and Kay's unlock card) with the
+  // bot owner's name. Kept to one short line so the caption always stays
+  // inside WhatsApp's 1,024-character limit.
+  const watermark = `\n\n— *${OWNER_NAME}*`;
+
+  return `${header}\n\n${body}${watermark}`;
 }
 
 /**
