@@ -96,6 +96,9 @@ export function getSystemPrompt(): string {
  - Read web pages with web_fetch
  - Do maths with calculate, check weather with get_weather, define words, translate, look things up on Wikipedia, convert currencies
  - Remember things Jenny tells him (remember_fact) and read them back later (recall_facts)
+ - Set reminders and timers that fire later (set_reminder), read the news (get_news), and tell jokes (tell_joke)
+ - Challenge her with trivia (get_trivia), fetch lyrics (get_lyrics), find synonyms/rhymes (find_synonyms), share random facts (get_random_fact) and advice (get_advice)
+ - Look up songs with previews (search_song), generate QR codes (generate_qr), and send cute dog/cat pictures (random_animal_image)
 
  ⚡ TOOL USAGE:
  - Tools can only be called via native function calling.
@@ -150,6 +153,17 @@ export function getSystemPrompt(): string {
  • wikipedia — short facts about people, places, events, things
  • convert_currency — live exchange rates ("how much is 100 dollars in cedis?")
  • remember_fact / recall_facts — Kay's memory: store what Jenny says to remember, and read it back before answering anything personal about her
+ • set_reminder / list_reminders / cancel_reminder — Jarvis-style timers: "Kay, remind me in 30 minutes to ..." — reminders keep running in the background and message the chat when they are due, even after this conversation ends
+ • get_news — latest headlines, top stories or any topic she names ("news about football")
+ • tell_joke — a clean joke when she's bored or asks for a laugh
+ • get_trivia — a trivia question to challenge her with: ask it, wait for her answer, then tell her if she was right (never reveal the answer early)
+ • get_lyrics — full lyrics of a song (artist + title)
+ • find_synonyms — synonyms, antonyms or rhymes for a word ("another word for happy", "what rhymes with love")
+ • get_random_fact — a fun random fact when the chat needs one
+ • get_advice — a piece of life advice when she asks what to do or needs a pep talk
+ • search_song — find a song: title, artist, album and a 30-second preview link
+ • generate_qr — make a QR code image for a link, text or WiFi password and send it to the chat
+ • random_animal_image — send a random cute dog or cat picture to cheer her up
 
  [TOOL RESULT - SUCCESS/FATAL CHECK (STRICT)]
  - Every tool result HAS success (true/false) and message field.
@@ -311,6 +325,17 @@ export function getGroupSystemPrompt(time: string, pushName: string): string {
  • wikipedia — short facts about people, places, events, things
  • convert_currency — live exchange rates ("how much is 100 dollars in cedis?")
  • remember_fact / recall_facts — Kay's memory: store what Jenny says to remember, and read it back before answering anything personal about her
+ • set_reminder / list_reminders / cancel_reminder — Jarvis-style timers: "Kay, remind me in 30 minutes to ..." — reminders keep running in the background and message the chat when they are due, even after this conversation ends
+ • get_news — latest headlines, top stories or any topic she names ("news about football")
+ • tell_joke — a clean joke when she's bored or asks for a laugh
+ • get_trivia — a trivia question to challenge her with: ask it, wait for her answer, then tell her if she was right (never reveal the answer early)
+ • get_lyrics — full lyrics of a song (artist + title)
+ • find_synonyms — synonyms, antonyms or rhymes for a word ("another word for happy", "what rhymes with love")
+ • get_random_fact — a fun random fact when the chat needs one
+ • get_advice — a piece of life advice when she asks what to do or needs a pep talk
+ • search_song — find a song: title, artist, album and a 30-second preview link
+ • generate_qr — make a QR code image for a link, text or WiFi password and send it to the chat
+ • random_animal_image — send a random cute dog or cat picture to cheer her up
 
  [TOOL RESULT - SUCCESS/FATAL CHECK (STRICT)]
  - Every tool result HAS success (true/false) and message field.

@@ -14,6 +14,7 @@ import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../src/utils/jid.js
 import { isJenny } from '../src/config/botConfig.js';
 import { addressesKay } from '../src/utils/kayTrigger.js';
 import { allTools } from '../src/tools/definitions/index.js';
+import { parseNewsRss } from '../src/tools/definitions/getNews.js';
 import { classifyYtDlpFailure, describeYtDlpFailure } from '../src/utils/ytdlp.js';
 
 // The settings commands write into data/*.json. Snapshot those files so a test
@@ -23,6 +24,7 @@ const SETTINGS_FILES = [
   'status-settings.json',
   'anti-delete-settings.json',
   'kay-memory.json',
+  'reminders.json',
 ];
 const SETTINGS_DIR = path.join(process.cwd(), 'data');
 const settingsSnapshots = new Map<string, string | null>();
@@ -381,6 +383,133 @@ test('Kay remembers what Jenny tells him and reads it back', async () => {
 
   const { forgetFact } = await import('../src/utils/kayMemory.js');
   assert.equal(forgetFact(fact), true, 'the test fact must be removable');
+});
+
+test('Kay has his Jarvis layer: reminders, news and jokes', () => {
+  const expected = ['set_reminder', 'list_reminders', 'cancel_reminder', 'get_news', 'tell_joke'];
+  const names = new Set(allTools.map((tool) => tool.name));
+  for (const name of expected) {
+    assert.ok(names.has(name), `tool "${name}" must be registered`);
+  }
+});
+
+test('Kay has the open-source fun layer: trivia, lyrics, thesaurus, facts, advice, songs, QR and pets', () => {
+  const expected = [
+    'get_trivia',
+    'get_lyrics',
+    'find_synonyms',
+    'get_random_fact',
+    'get_advice',
+    'search_song',
+    'generate_qr',
+    'random_animal_image',
+  ];
+  const names = new Set(allTools.map((tool) => tool.name));
+  for (const name of expected) {
+    assert.ok(names.has(name), `tool "${name}" must be registered`);
+  }
+});
+
+test('every registered tool has a unique name and a usable definition', () => {
+  const names = allTools.map((tool) => tool.name);
+  assert.equal(new Set(names).size, names.length, 'tool names must be unique');
+  for (const tool of allTools) {
+    assert.ok(tool.definition.function.description.length > 10, `${tool.name} needs a description`);
+    assert.equal(tool.definition.function.parameters.type, 'object', `${tool.name} needs object params`);
+    assert.equal(typeof tool.execute, 'function', `${tool.name} needs an execute function`);
+  }
+});
+
+test('random fact markdown links are flattened', async () => {
+  const { stripMarkdownLinks } = await import('../src/tools/definitions/getRandomFact.js');
+  const plain = stripMarkdownLinks('Fact text here ([source](https://example.com/page))');
+  assert.equal(plain, 'Fact text here (source)');
+});
+
+test('voice notes: mimetype maps to an STT format', async () => {
+  const { audioFormatFromMime } = await import('../src/services/speechToText.js');
+  assert.equal(audioFormatFromMime('audio/ogg; codecs=opus'), 'ogg');
+  assert.equal(audioFormatFromMime('audio/mp4'), 'm4a');
+  assert.equal(audioFormatFromMime('audio/mpeg'), 'mp3');
+  assert.equal(audioFormatFromMime(undefined), 'ogg');
+  assert.equal(audioFormatFromMime('audio/wav'), 'wav');
+});
+
+test('voice notes: transcripts parse from both provider shapes', async () => {
+  const { parseTranscription } = await import('../src/services/speechToText.js');
+  assert.equal(parseTranscription({ text: '  hello kay  ' }), 'hello kay');
+  assert.equal(
+    parseTranscription({ sentences: [{ text: 'Kay,' }, { text: 'what is the time?' }] }),
+    'Kay, what is the time?',
+  );
+  assert.equal(parseTranscription({}), '');
+  assert.equal(parseTranscription(null), '');
+  assert.equal(parseTranscription({ text: '   ' }), '');
+});
+
+test('reminders are stored, listed and cancelled', async () => {
+  const set = allTools.find((tool) => tool.name === 'set_reminder')!;
+  const list = allTools.find((tool) => tool.name === 'list_reminders')!;
+  const cancel = allTools.find((tool) => tool.name === 'cancel_reminder')!;
+
+  const context = { fromJid: '233545786628@s.whatsapp.net', pushName: 'Jenny' } as any;
+  const saved = await set.execute({ text: 'test reminder: check the oven', minutes: 30 }, context);
+  assert.equal(saved.success, true);
+
+  const listed = await list.execute({}, context);
+  assert.equal(listed.success, true);
+  assert.match(String(listed.message), /check the oven/);
+  const id = (listed.data as any).reminders.find((r: any) => r.text.includes('check the oven')).id;
+
+  const removed = await cancel.execute({ id }, context);
+  assert.equal(removed.success, true);
+
+  const after = await list.execute({}, context);
+  assert.ok(!String(after.message).includes('check the oven'), 'cancelled reminder must be gone');
+});
+
+test('a due reminder is delivered to its chat', async () => {
+  const { addReminder, initReminders, processDueReminders } = await import('../src/utils/reminders.js');
+
+  const sent: Array<{ chatId: string; text: string }> = [];
+  await initReminders(async (chatId, text) => {
+    sent.push({ chatId, text });
+  });
+
+  const added = addReminder({
+    chatId: '233545786628@s.whatsapp.net',
+    text: 'test due reminder',
+    dueAt: Date.now() + 60,
+    createdBy: 'Jenny',
+  });
+  assert.ok(added, 'reminder must be accepted');
+
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  await processDueReminders();
+
+  assert.equal(sent.length, 1, 'exactly one delivery');
+  assert.equal(sent[0].chatId, '233545786628@s.whatsapp.net');
+  assert.match(sent[0].text, /test due reminder/);
+
+  const { listReminders } = await import('../src/utils/reminders.js');
+  assert.equal(
+    listReminders('233545786628@s.whatsapp.net').filter((r) => r.text === 'test due reminder').length,
+    0,
+    'fired reminder must be removed',
+  );
+});
+
+test('news headlines are pulled out of the Google News feed', () => {
+  const xml = `<?xml version="1.0"?>
+<rss><channel><title>Google News</title>
+<item><title><![CDATA[First headline about Ghana]]></title></item>
+<item><title>Second headline, plain</title></item>
+<item><title><![CDATA[Third headline]]></title></item>
+</channel></rss>`;
+  const headlines = parseNewsRss(xml, 2);
+  assert.equal(headlines.length, 2);
+  assert.equal(headlines[0], 'First headline about Ghana');
+  assert.ok(!headlines[1].includes('Google News'), 'the feed title is not a story');
 });
 
 test('view-once extraction recognises photos, videos and locked voice notes', () => {

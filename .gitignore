@@ -57,6 +57,7 @@ view_once_media/
 data/deleted-messages.json
 data/anti-delete-settings.json
 data/kay-memory.json
+data/reminders.json
 deleted_media/
 data/media/
 data/view-once-media/
