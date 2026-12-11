@@ -19,6 +19,7 @@ import { detectMessageType } from '../utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../utils/jid.js';
 import { addressesKay } from '../utils/kayTrigger.js';
 import { initReminders } from '../utils/reminders.js';
+import { transcribeAudio, audioFormatFromMime } from '../services/speechToText.js';
 import { userService } from '../services/userService.js';
 import { premiumService } from '../services/premiumService.js';
 import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce.js';
@@ -154,6 +155,39 @@ export class BotHandler {
       return isJenny(self ? `${self}@s.whatsapp.net` : undefined);
     }
     return isJenny(simplified.phoneJid || simplified.user_id || simplified.from);
+  }
+
+  /**
+   * Download Jenny's voice note and transcribe it with the free
+   * speech-to-text chain (OVH Whisper → audo.ai). Returns '' when every
+   * provider fails so the caller simply stays silent instead of guessing.
+   */
+  private async transcribeVoiceNote(message: WAMessage, chatJid: string): Promise<string> {
+    try {
+      const content = message.message;
+      const audio =
+        content?.audioMessage ||
+        content?.extendedTextMessage?.contextInfo?.quotedMessage?.audioMessage;
+      if (!audio) return '';
+
+      const downloaded = await downloadMediaMessage(
+        message,
+        'buffer',
+        {},
+        { logger: log as any, reuploadRequest: this.socket.updateMediaMessage },
+      );
+      if (!downloaded || (downloaded as Buffer).length === 0) {
+        log.warn(`[${this.sessionId}] Voice note download returned nothing`);
+        return '';
+      }
+
+      const format = audioFormatFromMime(audio.mimetype);
+      const { text } = await transcribeAudio(downloaded as Buffer, format);
+      return text;
+    } catch (error) {
+      log.warn(`[${this.sessionId}] Voice transcription failed:`, error as object);
+      return '';
+    }
   }
 
   private async getGroupName(jid: string): Promise<string | null> {
@@ -1066,13 +1100,20 @@ export class BotHandler {
           const targetUserId = user_id || simplified.from || '';
           // Dua lapis: sync cache (no overhead) || async DB fallback (cold cache)
           const aiEnabled = isAIModeEnabled(targetUserId) || await isAIModeEnabledAsync(targetUserId);
+          // Jenny's voice notes are heard first, then treated exactly like
+          // typed text. Transcription has to happen BEFORE the name gate —
+          // we can't know whether she called for Kay until we listen.
+          let heardBody = body;
+          if (aiEnabled && !body && simplified.isAudio && this.senderIsJenny(simplified)) {
+            heardBody = await this.transcribeVoiceNote(message, from);
+          }
           // Kay answers only messages Jenny wrote herself, and only when she
           // calls for him ("Kay, what's the time?"). Messages other people
           // send to her — and her own ordinary chat — never wake him up.
-          const forKay = this.senderIsJenny(simplified) && addressesKay(body);
-          if (aiEnabled && body && forKay) {
-            // Reject image/video/audio messages — current AI model doesn't support media input
-            if (simplified.isImage || simplified.isVideo || simplified.isAudio || simplified.isSticker) {
+          const forKay = this.senderIsJenny(simplified) && addressesKay(heardBody || '');
+          if (aiEnabled && heardBody && forKay) {
+            // Reject image/video messages — current AI model doesn't support media input
+            if (simplified.isImage || simplified.isVideo || simplified.isSticker) {
               await this.socket.sendMessage(from, {
                 text: '❌ AI currently only supports text messages. Please send text only.',
               });
@@ -1099,7 +1140,7 @@ export class BotHandler {
                 return;
               }
             }
-            await this.handleAIMessage(simplified, body, from, message);
+            await this.handleAIMessage(simplified, heardBody, from, message);
             return;
           }
         } catch (error) {

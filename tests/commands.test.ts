@@ -426,6 +426,27 @@ test('random fact markdown links are flattened', async () => {
   assert.equal(plain, 'Fact text here (source)');
 });
 
+test('voice notes: mimetype maps to an STT format', async () => {
+  const { audioFormatFromMime } = await import('../src/services/speechToText.js');
+  assert.equal(audioFormatFromMime('audio/ogg; codecs=opus'), 'ogg');
+  assert.equal(audioFormatFromMime('audio/mp4'), 'm4a');
+  assert.equal(audioFormatFromMime('audio/mpeg'), 'mp3');
+  assert.equal(audioFormatFromMime(undefined), 'ogg');
+  assert.equal(audioFormatFromMime('audio/wav'), 'wav');
+});
+
+test('voice notes: transcripts parse from both provider shapes', async () => {
+  const { parseTranscription } = await import('../src/services/speechToText.js');
+  assert.equal(parseTranscription({ text: '  hello kay  ' }), 'hello kay');
+  assert.equal(
+    parseTranscription({ sentences: [{ text: 'Kay,' }, { text: 'what is the time?' }] }),
+    'Kay, what is the time?',
+  );
+  assert.equal(parseTranscription({}), '');
+  assert.equal(parseTranscription(null), '');
+  assert.equal(parseTranscription({ text: '   ' }), '');
+});
+
 test('reminders are stored, listed and cancelled', async () => {
   const set = allTools.find((tool) => tool.name === 'set_reminder')!;
   const list = allTools.find((tool) => tool.name === 'list_reminders')!;
