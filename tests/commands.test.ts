@@ -22,6 +22,7 @@ const SETTINGS_FILES = [
   'view-once-settings.json',
   'status-settings.json',
   'anti-delete-settings.json',
+  'kay-memory.json',
 ];
 const SETTINGS_DIR = path.join(process.cwd(), 'data');
 const settingsSnapshots = new Map<string, string | null>();
@@ -334,6 +335,52 @@ test('the AI can draw pictures, and only Jenny can ask', async () => {
 
   assert.equal(sent.length, 1, 'a stranger gets exactly one refusal');
   assert.match(String(sent[0].payload?.text || ''), /Jenny/i);
+});
+
+test('Kay comes with his new toolkit registered', () => {
+  const expected = [
+    'calculate',
+    'get_weather',
+    'define_word',
+    'translate_text',
+    'wikipedia',
+    'convert_currency',
+    'remember_fact',
+    'recall_facts',
+  ];
+  const names = new Set(allTools.map((tool) => tool.name));
+  for (const name of expected) {
+    assert.ok(names.has(name), `tool "${name}" must be registered`);
+  }
+});
+
+test('Kay does maths, and never runs anything else', async () => {
+  const entry = allTools.find((tool) => tool.name === 'calculate');
+  assert.ok(entry, 'calculate must exist');
+
+  const ok = await entry.execute({ expression: '12 * (4 + 3) - 100/5' }, {} as any);
+  assert.equal(ok.success, true);
+  assert.equal((ok.data as any).result, 64);
+
+  const nope = await entry.execute({ expression: 'process.exit()' }, {} as any);
+  assert.equal(nope.success, false, 'non-maths input must be rejected');
+});
+
+test('Kay remembers what Jenny tells him and reads it back', async () => {
+  const remember = allTools.find((tool) => tool.name === 'remember_fact');
+  const recall = allTools.find((tool) => tool.name === 'recall_facts');
+  assert.ok(remember && recall, 'memory tools must exist');
+
+  const fact = `Jenny's test birthday is 4 June ${Date.now()}`;
+  const saved = await remember.execute({ fact }, {} as any);
+  assert.equal(saved.success, true);
+
+  const back = await recall.execute({}, {} as any);
+  assert.equal(back.success, true);
+  assert.match(String(back.message), /test birthday/, 'the fact must be readable back');
+
+  const { forgetFact } = await import('../src/utils/kayMemory.js');
+  assert.equal(forgetFact(fact), true, 'the test fact must be removable');
 });
 
 test('view-once extraction recognises photos, videos and locked voice notes', () => {

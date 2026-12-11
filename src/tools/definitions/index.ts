@@ -38,6 +38,46 @@ import {
   execute as executeGenerateImage,
 } from "./generateImage.js";
 
+import {
+  definition as calculateDef,
+  execute as executeCalculate,
+} from "./calculate.js";
+
+import {
+  definition as weatherDef,
+  execute as executeWeather,
+} from "./weather.js";
+
+import {
+  definition as defineWordDef,
+  execute as executeDefineWord,
+} from "./defineWord.js";
+
+import {
+  definition as translateTextDef,
+  execute as executeTranslateText,
+} from "./translateText.js";
+
+import {
+  definition as wikipediaDef,
+  execute as executeWikipedia,
+} from "./wikipedia.js";
+
+import {
+  definition as convertCurrencyDef,
+  execute as executeConvertCurrency,
+} from "./convertCurrency.js";
+
+import {
+  definition as rememberFactDef,
+  execute as executeRememberFact,
+} from "./rememberFact.js";
+
+import {
+  definition as recallFactsDef,
+  execute as executeRecallFacts,
+} from "./recallFacts.js";
+
 export const downloadSocialMedia = downloadSocialDef;
 export const downloadYoutube = downloadYoutubeDef;
 export const pinterestSearch = pinterestSearchDef;
@@ -105,5 +145,45 @@ export const allTools: Array<{
     name: "generate_image",
     definition: generateImageDef,
     execute: executeGenerateImage,
+  },
+  {
+    name: "calculate",
+    definition: calculateDef,
+    execute: executeCalculate,
+  },
+  {
+    name: "get_weather",
+    definition: weatherDef,
+    execute: executeWeather,
+  },
+  {
+    name: "define_word",
+    definition: defineWordDef,
+    execute: executeDefineWord,
+  },
+  {
+    name: "translate_text",
+    definition: translateTextDef,
+    execute: executeTranslateText,
+  },
+  {
+    name: "wikipedia",
+    definition: wikipediaDef,
+    execute: executeWikipedia,
+  },
+  {
+    name: "convert_currency",
+    definition: convertCurrencyDef,
+    execute: executeConvertCurrency,
+  },
+  {
+    name: "remember_fact",
+    definition: rememberFactDef,
+    execute: executeRememberFact,
+  },
+  {
+    name: "recall_facts",
+    definition: recallFactsDef,
+    execute: executeRecallFacts,
   },
 ];
