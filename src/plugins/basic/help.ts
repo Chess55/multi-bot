@@ -149,19 +149,20 @@ ${boxBottom()}`;
 
       // ── One message: flyer + complete command list in its caption ────
       // WhatsApp caps media captions at 1,024 characters, so the caption
-      // carries command NAMES only, grouped by category — no descriptions,
-      // no aliases (`.help <cmd>` still shows both on demand). This keeps
-      // the whole menu in the same bubble as the flyer, never truncated.
+      // carries command NAMES only — stacked vertically, one per line, no
+      // backticks, no descriptions, no aliases (`.help <cmd>` still shows
+      // both on demand). The header shows the bot's display name from
+      // BOT_NAME (Light Yagami) — never the persona name.
       const botName = (process.env.BOT_NAME || 'MULTI-BOT').replace(/^"|"$/g, '');
-      const header = `🤖 *${botName}* — ${visibleCount} commands · prefix \`${matchedPrefix}\``;
+      const header = `🤖 *${botName}* — ${visibleCount} commands · prefix ${matchedPrefix}`;
 
       const body = sortedCategories
         .map(([category, commands]) => {
           const icon = categoryIcons[category] || '📁';
           const catName = category.charAt(0).toUpperCase() + category.slice(1);
           const names = commands
-            .map(cmd => `\`${matchedPrefix}${cmd.config.name}\``)
-            .join(' · ');
+            .map(cmd => `${matchedPrefix}${cmd.config.name}`)
+            .join('\n');
           return `${icon} *${catName}*\n${names}`;
         })
         .join('\n\n');
