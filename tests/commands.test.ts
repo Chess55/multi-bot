@@ -12,6 +12,7 @@ import { formatDeletedReport } from '../src/services/deletedMessages.js';
 import { detectMessageType } from '../src/utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../src/utils/jid.js';
 import { isJenny } from '../src/config/botConfig.js';
+import { setAIModeEnabled } from '../src/services/aiModePersistence.js';
 import { addressesKay } from '../src/utils/kayTrigger.js';
 import { allTools } from '../src/tools/definitions/index.js';
 import { parseNewsRss } from '../src/tools/definitions/getNews.js';
@@ -330,6 +331,43 @@ test('only Jenny can switch Kay on', async () => {
 
   assert.equal(sent.length, 1, 'the refusal is the only message sent');
   assert.match(String(sent[0].payload?.text || ''), /Only Jenny/i);
+});
+
+test("Jenny's unlock shows Kay's picture with his commands", async () => {
+  const entry = byName.get('ai');
+  assert.ok(entry, '.ai must exist');
+
+  const { sent, context } = createHarness('test-ai-unlock');
+  context.simplified.user_id = '233545786628@s.whatsapp.net'; // Jenny
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, ['on']);
+
+  // One image message: Kay's portrait, full command list in the caption.
+  assert.equal(sent.length, 1, 'the unlock card is the only message sent');
+  const payload = sent[0].payload;
+  assert.ok(payload?.image, 'Kay’s picture must be attached');
+  const caption = String(payload.caption || '');
+  assert.ok(caption.length > 0, 'the card must carry a caption');
+  assert.ok(caption.length <= 1024, `caption too long: ${caption.length}`);
+  assert.match(caption, /AI mode ON/i, 'the card must confirm AI mode is on');
+  assert.ok(caption.includes('.music'), 'his commands must be listed');
+  assert.ok(caption.includes('.vv'), 'vv must be listed');
+  assert.ok(!caption.includes('`'), 'no backticks in the card');
+  assert.ok(!caption.includes('.jenny'), '.jenny stays hidden');
+  assert.ok(
+    existsSync(path.join(process.cwd(), 'public', 'kay.jpg')),
+    'public/kay.jpg must ship with the repo',
+  );
+
+  // Restore: this run just switched AI mode on for Jenny's test id.
+  await setAIModeEnabled('233545786628@s.whatsapp.net', false);
 });
 
 test('Kay only wakes up when Jenny actually calls his name', () => {

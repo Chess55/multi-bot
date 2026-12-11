@@ -65,6 +65,89 @@ function boxBottom(): string {
   return `╰${'━'.repeat(BOX_WIDTH - 2)}╯`;
 }
 
+/**
+ * Build the vertical, backtick-free command list used by `.menu` and by the
+ * AI-unlock card. One command per line under its category, names only —
+ * WhatsApp caps media captions at 1,024 characters, so descriptions and
+ * aliases never ride along (`.help <cmd>` still shows both on demand).
+ *
+ * @param headerFor optional custom first line, e.g. Kay's unlock greeting.
+ */
+export function buildMenuCaption(
+  pm: { getAllCommands(): CommandEntry[] },
+  isOwnerUser: boolean,
+  matchedPrefix: string,
+  headerFor?: (visibleCount: number) => string,
+): string {
+  const categories = new Map<string, CommandEntry[]>();
+  let visibleCount = 0;
+
+  for (const cmd of pm.getAllCommands()) {
+    if (cmd.config.ownerOnly && !isOwnerUser) continue;
+    if (cmd.config.hidden) continue;
+
+    const category = cmd.config.category || 'general';
+    if (!categories.has(category)) categories.set(category, []);
+    categories.get(category)!.push(cmd);
+    visibleCount++;
+  }
+
+  const categoryOrder = ['general', 'tools', 'ai', 'media', 'group', 'owner', 'session'];
+  const sortedCategories = categoryOrder
+    .filter(cat => categories.has(cat))
+    .map(cat => [cat, categories.get(cat)!] as const);
+
+  // The header shows the bot's display name from BOT_NAME (Light Yagami) —
+  // never the assistant persona's name.
+  const botName = (process.env.BOT_NAME || 'MULTI-BOT').replace(/^"|"$/g, '');
+  const header =
+    headerFor?.(visibleCount) ??
+    `🤖 *${botName}* — ${visibleCount} commands · prefix ${matchedPrefix}`;
+
+  const body = sortedCategories
+    .map(([category, commands]) => {
+      const icon = categoryIcons[category] || '📁';
+      const catName = category.charAt(0).toUpperCase() + category.slice(1);
+      const names = commands
+        .map(cmd => `${matchedPrefix}${cmd.config.name}`)
+        .join('\n');
+      return `${icon} *${catName}*\n${names}`;
+    })
+    .join('\n\n');
+
+  return `${header}\n\n${body}`;
+}
+
+/**
+ * Send an image whose caption carries `caption`. WhatsApp caps media captions
+ * at 1,024 characters — if a caption ever outgrows it, the image ships alone
+ * and the full text follows as its own message (never silently truncated).
+ */
+export async function sendImageWithCaption(
+  socket: any,
+  jid: string,
+  imagePath: string,
+  caption: string,
+): Promise<void> {
+  const CAPTION_LIMIT = 1024;
+  try {
+    const buffer = await sharp(readFileSync(imagePath))
+      .resize(1000, 1200, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+
+    if (caption.length <= CAPTION_LIMIT) {
+      await socket.sendMessage(jid, { image: buffer, caption });
+    } else {
+      await socket.sendMessage(jid, { image: buffer });
+      await socket.sendMessage(jid, { text: caption });
+    }
+  } catch (err) {
+    console.error(`[help] Failed to send image ${imagePath}, falling back to text:`, err);
+    await socket.sendMessage(jid, { text: caption });
+  }
+}
+
 const helpCommand: CommandModule = {
   config: {
     name: 'help',
@@ -87,8 +170,6 @@ const helpCommand: CommandModule = {
 
     const senderJid = context.simplified?.user_id || context.fromJid || '';
     const isOwnerUser = isOwner(senderJid);
-
-    const allCommands = pm.getAllCommands();
 
     const selfAliases = ['help', 'h', 'menu'];
 
@@ -123,76 +204,16 @@ ${boxBottom()}`;
         });
       }
     } else {
-      const categories = new Map<string, CommandEntry[]>();
-      let visibleCount = 0;
-
-      for (const cmd of allCommands) {
-        if (cmd.config.ownerOnly && !isOwnerUser) {
-          continue;
-        }
-        if (cmd.config.hidden) {
-          continue;
-        }
-
-        const category = cmd.config.category || 'general';
-        if (!categories.has(category)) {
-          categories.set(category, []);
-        }
-        categories.get(category)!.push(cmd);
-        visibleCount++;
-      }
-
-      const categoryOrder = ['general', 'tools', 'ai', 'media', 'group', 'owner', 'session'];
-      const sortedCategories = categoryOrder
-        .filter(cat => categories.has(cat))
-        .map(cat => [cat, categories.get(cat)!] as const);
-
       // ── One message: flyer + complete command list in its caption ────
-      // WhatsApp caps media captions at 1,024 characters, so the caption
-      // carries command NAMES only — stacked vertically, one per line, no
-      // backticks, no descriptions, no aliases (`.help <cmd>` still shows
-      // both on demand). The header shows the bot's display name from
-      // BOT_NAME (Light Yagami) — never the persona name.
-      const botName = (process.env.BOT_NAME || 'MULTI-BOT').replace(/^"|"$/g, '');
-      const header = `🤖 *${botName}* — ${visibleCount} commands · prefix ${matchedPrefix}`;
-
-      const body = sortedCategories
-        .map(([category, commands]) => {
-          const icon = categoryIcons[category] || '📁';
-          const catName = category.charAt(0).toUpperCase() + category.slice(1);
-          const names = commands
-            .map(cmd => `${matchedPrefix}${cmd.config.name}`)
-            .join('\n');
-          return `${icon} *${catName}*\n${names}`;
-        })
-        .join('\n\n');
-
-      const caption = `${header}\n\n${body}`;
-      const CAPTION_LIMIT = 1024;
-
-      try {
-        const flyerPath = join(process.cwd(), 'public', 'menu-flyer.jpg');
-        const flyerBuffer = await sharp(readFileSync(flyerPath))
-          .resize(1000, 1200, { fit: 'inside', withoutEnlargement: true })
-          .jpeg({ quality: 85 })
-          .toBuffer();
-
-        if (caption.length <= CAPTION_LIMIT) {
-          await context.socket.sendMessage(context.fromJid, {
-            image: flyerBuffer,
-            caption,
-          });
-        } else {
-          // Safety valve: if new commands ever push the list past the
-          // caption limit, never truncate silently — ship the flyer with a
-          // stub caption and the complete list as a text message after it.
-          await context.socket.sendMessage(context.fromJid, { image: flyerBuffer });
-          await context.socket.sendMessage(context.fromJid, { text: caption });
-        }
-      } catch (err) {
-        console.error(`[help] Failed to load flyer, sending menu as text:`, err);
-        await context.socket.sendMessage(context.fromJid, { text: caption });
-      }
+      // The list itself is built by buildMenuCaption (shared with the AI
+      // unlock card); this branch just pairs it with the flyer image.
+      const caption = buildMenuCaption(pm, isOwnerUser, matchedPrefix);
+      await sendImageWithCaption(
+        context.socket,
+        context.fromJid,
+        join(process.cwd(), 'public', 'menu-flyer.jpg'),
+        caption,
+      );
     }
   },
 };
