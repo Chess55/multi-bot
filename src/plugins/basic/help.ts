@@ -19,6 +19,52 @@ interface CommandEntry {
   plugin: string;
 }
 
+/**
+ * ── Box styling ───────────────────────────────────────────────────────
+ * Every section header is drawn as a box of the SAME rendered width so the
+ * menu reads as one tidy column. WhatsApp renders in a proportional font,
+ * so widths are approximated: markdown emphasis is invisible, emoji and
+ * CJK-width glyphs (「」) count as two columns.
+ */
+const BOX_WIDTH = 30;
+
+function charWidth(ch: string): number {
+  const cp = ch.codePointAt(0) ?? 0;
+  if (cp > 0xffff) return 2; // emoji live in the astral plane
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x3000 && cp <= 0x303e)
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+function textWidth(text: string): number {
+  let width = 0;
+  for (const ch of text.replace(/\*/g, '')) width += charWidth(ch);
+  return width;
+}
+
+/** `╭━━「 🤖 *General* 」━━╮` — padded so every top edge is BOX_WIDTH wide. */
+function boxTop(title: string): string {
+  const inner = `「 ${title} 」`;
+  const gaps = Math.max(2, BOX_WIDTH - 2 - textWidth(inner));
+  const left = Math.ceil(gaps / 2);
+  return `╭${'━'.repeat(left)}${inner}${'━'.repeat(gaps - left)}╮`;
+}
+
+/** `╰━━━━━━━━…━━━━━━╯` — identical for every box, so bottoms line up. */
+function boxBottom(): string {
+  return `╰${'━'.repeat(BOX_WIDTH - 2)}╯`;
+}
+
 const helpCommand: CommandModule = {
   config: {
     name: 'help',
@@ -56,7 +102,7 @@ const helpCommand: CommandModule = {
           : '';
 
         const helpText =
-`╭━━━━━「 📖 *${command.config.name.toUpperCase()}* 」━━━━━╮
+`${boxTop(`📖 *${command.config.name.toUpperCase()}*`)}
 ┃
 ┃ ${command.config.description}
 ┃
@@ -66,7 +112,7 @@ const helpCommand: CommandModule = {
 ┃ ✦ *Owner:* ${command.config.ownerOnly ? '✅ Yes' : '❌ No'}
 ┃ ✦ *Premium:* ${command.config.premiumOnly ? '✅ Yes' : '❌ No'}
 ┃
-╰━━━━━━━━━━━━━━━━━━━╯`;
+${boxBottom()}`;
 
         await context.socket.sendMessage(context.fromJid, {
           text: helpText,
@@ -78,6 +124,7 @@ const helpCommand: CommandModule = {
       }
     } else {
       const categories = new Map<string, CommandEntry[]>();
+      let visibleCount = 0;
 
       for (const cmd of allCommands) {
         if (cmd.config.ownerOnly && !isOwnerUser) {
@@ -92,55 +139,72 @@ const helpCommand: CommandModule = {
           categories.set(category, []);
         }
         categories.get(category)!.push(cmd);
+        visibleCount++;
       }
-
-      let menuText = '';
-
-      // Highlight the newest capabilities up top. Deliberately written without
-      // backtick-quoted command names: the menu test requires every command to
-      // be listed exactly once (and hidden ones not at all).
-      menuText +=
-`╭━━━「 ✨ WHAT'S NEW 」━━━╮
-┃
-┃ 🎙️ *Voice notes* — talk to Kay and he listens and replies
-┃ 🧠 *Kay's toolbox* — trivia, lyrics, song search, QR codes, pet pictures, jokes, facts, advice, reminders & news
-┃ 👁️ *Auto view-once* — locked photos, videos and voice notes save automatically
-┃ 🗑️ *Anti-delete* — deleted text, media and voice notes are recovered
-┃
-╰━━━━━━━━━━━━━━━━━━━╯
-
-`;
 
       const categoryOrder = ['general', 'tools', 'ai', 'media', 'group', 'owner', 'session'];
       const sortedCategories = categoryOrder
         .filter(cat => categories.has(cat))
         .map(cat => [cat, categories.get(cat)!] as const);
 
+      // ── Cover ────────────────────────────────────────────────────────
+      // WhatsApp caps media captions at 1,024 characters — the old menu was
+      // ~3,900 chars in one caption and got silently truncated mid-list.
+      // The cover (identity + what's new) stays well under that limit; the
+      // full command list rides a normal text message right after it.
+      // The highlights deliberately avoid backtick-quoted command names:
+      // the menu test requires every command exactly once (hidden: never).
+      const botName = (process.env.BOT_NAME || 'MULTI-BOT').replace(/^"|"$/g, '');
+      const cover =
+`${boxTop(`🤖 *${botName}*`)}
+┃
+┃ ✦ *Prefix:* \`${matchedPrefix}\` · *Commands:* ${visibleCount}
+┃ ✦ *Owner:* Maxmillian
+┃
+${boxBottom()}
+
+${boxTop(`✨ *WHAT'S NEW*`)}
+┃
+┃ 🎙️ *Voice notes* — talk to Kay, he listens & replies
+┃ 🧠 *Kay's toolbox* — trivia, lyrics, songs, QR codes,
+┃    pet pictures, jokes, facts, advice, reminders, news
+┃ 👁️ *Auto view-once* — locked photos, videos & voice
+┃    notes save automatically
+┃ 🗑️ *Anti-delete* — deleted text, media & voice notes
+┃    come back
+┃
+${boxBottom()}
+
+⬇️ *Full command list follows*`;
+
+      // ── Command list (text message: far higher limit than a caption) ─
+      const sections: string[] = [];
+
       for (const [category, commands] of sortedCategories) {
         const icon = categoryIcons[category] || '📁';
         const catName = category.charAt(0).toUpperCase() + category.slice(1);
 
-        menuText +=
-`╭━━━「 ${icon} *${catName}* 」━━━╮
-┃
-${commands.map(cmd => {
-  const aliases = cmd.config.aliases?.length ? ` _(${cmd.config.aliases.slice(0, 2).join(', ')}${cmd.config.aliases.length > 2 ? ',...' : ''})_` : '';
-  return `┃ ✦ \`${matchedPrefix}${cmd.config.name}\`${aliases}\n┃   ${cmd.config.description}`;
-}).join('\n┃\n')}
-┃
-╰━━━━━━━━━━━━━━━━━━━╯
+        const lines = commands.map(cmd => {
+          const aliases = cmd.config.aliases?.length
+            ? ` _(${cmd.config.aliases.slice(0, 2).join(', ')}${cmd.config.aliases.length > 2 ? ',...' : ''})_`
+            : '';
+          return `┃ ✦ \`${matchedPrefix}${cmd.config.name}\`${aliases} — ${cmd.config.description}`;
+        });
 
-`;
+        sections.push(`${boxTop(`${icon} *${catName}*`)}\n┃\n${lines.join('\n')}\n┃\n${boxBottom()}`);
       }
 
-      menuText +=
-`╭━━━「 📌 *INFO* 」━━━╮
+      sections.push(
+`${boxTop(`📌 *INFO*`)}
 ┃
 ┃ ✦ *Session:* ${context.sessionId}
 ┃ ✦ *Prefix:* \`${matchedPrefix}\`
 ┃ ✦ *Owner:* Maxmillian
 ┃
-╰━━━━━━━━━━━━━━━━━━━╯`;
+${boxBottom()}`,
+      );
+
+      const fullList = sections.join('\n\n');
 
       try {
         const imagePath = join(process.cwd(), 'public', 'menu-banner.png');
@@ -151,14 +215,15 @@ ${commands.map(cmd => {
           .toBuffer();
         await context.socket.sendMessage(context.fromJid, {
           image: resizedBuffer,
-          caption: menuText,
+          caption: cover,
         });
       } catch (err) {
         console.error(`[help] Failed to load/send image, falling back to text:`, err);
         await context.socket.sendMessage(context.fromJid, {
-          text: menuText,
+          text: cover,
         });
       }
+      await context.socket.sendMessage(context.fromJid, { text: fullList });
     }
   },
 };

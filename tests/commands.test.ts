@@ -279,6 +279,22 @@ test('the full help menu lists every public command exactly once', async () => {
   assert.ok(text.includes('Anti-delete'), 'anti-delete feature missing from menu');
   // The highlights must not re-list commands in backticks (exactly-once rule).
   assert.ok(!text.includes('`.jenny`'), '.jenny must stay out of the menu');
+
+  // WhatsApp caps media captions at 1,024 characters — the cover must fit or
+  // the phone silently truncates the menu.
+  const captions = sent
+    .map((message) => String(message.payload?.caption ?? ''))
+    .filter(Boolean);
+  for (const caption of captions) {
+    assert.ok(caption.length <= 1024, `cover caption too long: ${caption.length}`);
+  }
+  // Cover (image + caption) first, full command list as text right after.
+  assert.ok(sent.length >= 2, 'menu must send a cover plus the full command list');
+  assert.ok(sent.some((message) => message.payload?.text), 'full list must ride a text message');
+
+  // Every section box shares one identical bottom border so the menu lines up.
+  const bottoms = new Set(text.split('\n').filter((line) => line.startsWith('╰')));
+  assert.equal(bottoms.size, 1, `box bottoms differ: ${[...bottoms].join(' | ')}`);
 });
 
 test('.jenny sends a sweet note with love emojis and stays out of the menu', async () => {
