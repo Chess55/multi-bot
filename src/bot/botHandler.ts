@@ -3,7 +3,7 @@ import type { BaileysEventMap } from '@whiskeysockets/baileys';
 import { getStatusSettings } from '../services/statusSettings.js';
 import PluginManager from '../plugins/pluginManager.js';
 import { detectSocialMediaLink, downloadFromSocialMedia } from './autoDownload.js';
-import { getPrefixes, isMaintenance, getMaintenanceMessage, isOwner, isSelfOnly, getPublicCommands, isPublicInGroups, isOwnerAccount, HOST_ONLY_COMMANDS } from '../config/botConfig.js';
+import { getPrefixes, isMaintenance, getMaintenanceMessage, isOwner, isJenny, isSelfOnly, getPublicCommands, isPublicInGroups, isOwnerAccount, HOST_ONLY_COMMANDS } from '../config/botConfig.js';
 import { isAIModeEnabled } from '../plugins/ai/aiCommand.js';
 import { isAIModeEnabled as isAIModeEnabledAsync, initAIModePersistence } from '../services/aiModePersistence.js';
 import { isAIGroupEnabled, initAIGroupToggle } from '../services/groupToggle.js';
@@ -318,6 +318,8 @@ export class BotHandler {
       user_id,
       pushName,
       groupName,
+      /** Phone-number JID of the sender, even when the key carries a LID */
+      phoneJid: senderJidFromKey(msg.key),
       isMedia,
       isAudio,
       isImage,
@@ -660,22 +662,45 @@ export class BotHandler {
       }
 
       if (!simplified.fromMe) {
+        // Jenny (the only person who may switch Kay on) always gets through,
+        // even while the bot is running in self-only mode.
+        const jennySender =
+          isJenny(simplified.user_id) ||
+          isJenny(simplified.phoneJid) ||
+          isJenny(simplified.from);
+
         // Self-only mode: ignore everyone else completely
-        if (isSelfOnly()) return;
+        if (isSelfOnly() && !jennySender) return;
 
         // Other people: commands only, in DMs only (unless publicInGroups)
-        if (simplified.isGroup && !isPublicInGroups()) return;
-        if (!simplified.isCmd || !simplified.command) return;
+        if (simplified.isGroup && !isPublicInGroups() && !jennySender) return;
 
-        const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
-        if (resolved && !getPublicCommands().includes(resolved)) {
-          log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
-          if (simplified.from) {
-            await this.socket.sendMessage(simplified.from, {
-              text: `🔒 *.${simplified.command}* is only available to the bot owner.\n\nSend *.menu* to see what you can use.`,
-            });
+        if (!simplified.isCmd || !simplified.command) {
+          // Plain chat messages only reach the bot from the bot's own account
+          // or from Jenny (who talks to Kay).
+          if (!jennySender) return;
+        } else {
+          const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
+
+          if (resolved && HOST_ONLY_COMMANDS.includes(resolved)) {
+            log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (host-only)`);
+            if (simplified.from) {
+              await this.socket.sendMessage(simplified.from, {
+                text: `🔒 *.${simplified.command}* is only available to the bot owner.`,
+              });
+            }
+            return;
           }
-          return;
+
+          if (resolved && !jennySender && !getPublicCommands().includes(resolved)) {
+            log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
+            if (simplified.from) {
+              await this.socket.sendMessage(simplified.from, {
+                text: `🔒 *.${simplified.command}* is only available to the bot owner.\n\nSend *.menu* to see what you can use.`,
+              });
+            }
+            return;
+          }
         }
       }
 
