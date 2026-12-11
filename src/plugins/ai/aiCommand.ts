@@ -1,8 +1,10 @@
 import type { WASocket } from "@whiskeysockets/baileys";
 import type { CommandModule } from "../../types/index.js";
 import type { ToolContext } from "../../types/tools.js";
+import { join } from "path";
 import aiService, { AIService } from "../../services/aiService.js";
 import { isOwner, isJenny } from "../../config/botConfig.js";
+import { buildMenuCaption, sendImageWithCaption } from "../basic/help.js";
 import { getSystemPrompt } from "../../services/systemPrompt.js";
 import { stripToolCallArtifacts } from "../../utils/toolCallFilter.js";
 import {
@@ -33,9 +35,27 @@ const AICommand: CommandModule = {
         return;
       }
       await setAIModeEnabled(userId, true);
-      await context.socket.sendMessage(context.fromJid, {
-        text: "✅ AI mode ON! All messages will be handled by Kay.\n\nUse .aioff to disable AI mode.",
-      });
+
+      // Kay's unlock card: his picture carrying the full command list in the
+      // caption (same vertical, backtick-free list as .menu — built by
+      // buildMenuCaption so both can never drift apart).
+      const prefix = context.simplified?.matchedPrefix || context.simplified?.prefix || '.';
+      const pm = context.pluginManager;
+      if (pm) {
+        const caption = buildMenuCaption(pm, isOwner(userId), prefix, (count) =>
+          `✅ *AI mode ON* — I'm all yours, Jenny 💕\n${count} commands · prefix ${prefix}\nJust call my name (Kay) and talk to me anytime 🥰`,
+        );
+        await sendImageWithCaption(
+          context.socket,
+          context.fromJid,
+          join(process.cwd(), 'public', 'kay.jpg'),
+          caption,
+        );
+      } else {
+        await context.socket.sendMessage(context.fromJid, {
+          text: "✅ AI mode ON! All messages will be handled by Kay.\n\nUse .aioff to disable AI mode.",
+        });
+      }
       return;
     }
 
