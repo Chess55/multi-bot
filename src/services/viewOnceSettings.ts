@@ -12,7 +12,14 @@ export interface ViewOnceSettings {
   autoViewOnce: boolean;
 }
 
-const DEFAULTS: ViewOnceSettings = { autoViewOnce: false };
+/**
+ * Save AND auto-save are the default behaviour: incoming view-once photos,
+ * videos and voice notes are captured on arrival and, unless a session has
+ * opted out, revealed to the bot's "Message yourself" chat automatically.
+ * `.autovv off` turns the automatic reveal off for a session; `.vv` still
+ * works manually either way.
+ */
+const DEFAULTS: ViewOnceSettings = { autoViewOnce: true };
 const dataDir = join(process.cwd(), 'data');
 const file = join(dataDir, 'view-once-settings.json');
 
