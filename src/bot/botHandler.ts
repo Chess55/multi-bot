@@ -28,6 +28,12 @@ import { handleViewOnce, isViewOncePlaceholder } from '../plugins/basic/viewOnce
 import { cacheMessage, getCachedMessage } from '../services/messageCache.js';
 import { isAntiDeleteEnabled } from '../services/antiDeleteSettings.js';
 import {
+  STATUS_MAX_AGE_SEC,
+  cacheStatus,
+  getStatusRecord,
+  sendStatusReport,
+} from '../services/statusMedia.js';
+import {
   saveDeletedMessage,
   saveDeletedMedia,
   formatDeletedReport,
@@ -466,12 +472,41 @@ export class BotHandler {
       if (type !== 'notify' && type !== 'append') return;
 
       for (const message of messages) {
-        // Status updates go to the auto-watch / auto-like feature, not to commands
+        // Status updates have their own path: deleted-status recovery, then the
+        // auto-watch / auto-like feature. They never reach command handling.
         if (message.key?.remoteJid === 'status@broadcast') {
           const kinds = message.message ? Object.keys(message.message).join(',') : 'none (could not decrypt)';
           log.info(`📢 [${this.sessionId}] Status event: type=${type}, from=${message.key?.participant}, fromMe=${message.key?.fromMe}, content=${kinds}`);
           const ageSec = Date.now() / 1000 - Number(message.messageTimestamp || 0);
-          if (type === 'notify' || (type === 'append' && ageSec < 24 * 60 * 60)) {
+          const fresh = type === 'notify' || (type === 'append' && ageSec < STATUS_MAX_AGE_SEC);
+
+          // A status its poster deleted arrives as a revoke pointing at it.
+          const statusContent = normalizeMessageContent(message.message) as any;
+          const statusRevoke = statusContent?.protocolMessage;
+          const statusRevokeType = statusRevoke?.type ?? proto.Message.ProtocolMessage.Type.REVOKE;
+          if (
+            statusRevoke &&
+            statusRevokeType === proto.Message.ProtocolMessage.Type.REVOKE &&
+            statusRevoke.key?.id
+          ) {
+            void this.handleStatusRevoke({
+              statusId: statusRevoke.key.id,
+              actorJid: senderJidFromKey(message.key),
+              actorFromMe: !!message.key?.fromMe,
+            }).catch((err) =>
+              log.error(`[${this.sessionId}] ❌ Deleted-status recovery failed:`, err as object));
+            continue;
+          }
+
+          // Keep a copy at arrival time: WhatsApp drops the media the moment
+          // the status is deleted, so there is nothing to fetch afterwards.
+          // This includes your own status, so deleting it still leaves a copy.
+          if (fresh && message.message && isAntiDeleteEnabled(this.sessionId)) {
+            void cacheStatus(this.socket, this.sessionId, message).catch((err) =>
+              log.error(`[${this.sessionId}] ❌ Status media cache failed:`, err as object));
+          }
+
+          if (fresh) {
             this.handleStatusUpdate(message).catch((err) =>
               log.error(`[${this.sessionId}] ❌ Status auto-view failed:`, err as object));
           }
@@ -866,8 +901,14 @@ export class BotHandler {
     actorJid?: string;
     actorFromMe?: boolean;
   }): Promise<void> {
-    const { chatJid, messageId, actorJid } = info;
+    const { chatJid, messageId, actorJid, actorFromMe } = info;
     if (!chatJid || !messageId) return;
+
+    // A deleted status is a revoke on the status broadcast, not a chat message.
+    if (chatJid === 'status@broadcast') {
+      await this.handleStatusRevoke({ statusId: messageId, actorJid, actorFromMe });
+      return;
+    }
 
     // The revoke is delivered both as an upsert and as a messages.update event.
     const dedupeKey = `${chatJid}|${messageId}`;
@@ -950,6 +991,57 @@ export class BotHandler {
       );
     } catch (err) {
       log.error(`[${this.sessionId}] ❌ Anti-delete could not send report:`, err as object);
+    }
+  }
+
+  /**
+   * A status its poster deleted. The copy saved when it first arrived is
+   * re-sent to this account's own "Message yourself" chat, so the media is not
+   * lost with the status.
+   */
+  private async handleStatusRevoke(info: {
+    statusId: string;
+    actorJid?: string;
+    actorFromMe?: boolean;
+  }): Promise<void> {
+    const { statusId, actorJid } = info;
+    if (!statusId) return;
+
+    // The revoke can arrive both as an upsert and as a messages.update event.
+    const dedupeKey = `status|${statusId}`;
+    if (this.revokeSeen.get(dedupeKey)) return;
+    this.revokeSeen.set(dedupeKey, true);
+
+    if (!isAntiDeleteEnabled(this.sessionId)) {
+      log.info(`📢 [${this.sessionId}] Status ${statusId} was deleted — anti-delete is off`);
+      return;
+    }
+
+    const record = getStatusRecord(statusId);
+    if (!record) {
+      log.info(`📢 [${this.sessionId}] Status ${statusId} was deleted before it could be saved`);
+      return;
+    }
+
+    // Never show a privacy id as if it were a phone number.
+    const posterJid = await this.asPhoneJid(record.posterJid || actorJid);
+    if (posterJid) record.posterJid = posterJid;
+
+    const target = this.socket.user?.id ? jidNormalizedUser(this.socket.user.id) : undefined;
+    if (!target) {
+      log.warn(`[${this.sessionId}] Deleted-status recovery: no own JID available, report not sent`);
+      return;
+    }
+
+    try {
+      await sendStatusReport(this.socket, target, record);
+      log.info(
+        `🗑️ [${this.sessionId}] Recovered deleted status from ` +
+          `${record.posterName || phoneNumberFrom(record.posterJid) || 'unknown'} ` +
+          `type=${record.type} media=${!!record.mediaPath} id=${statusId}`,
+      );
+    } catch (err) {
+      log.error(`[${this.sessionId}] ❌ Could not send recovered status:`, err as object);
     }
   }
 

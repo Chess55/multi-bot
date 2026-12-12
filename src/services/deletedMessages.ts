@@ -129,12 +129,12 @@ export function typeLabel(type: string): string {
   return TYPE_LABELS[type] || type.replace(/Message$/, '') || 'unknown';
 }
 
-function formatStamp(seconds: number): string {
+export function formatStamp(seconds: number): string {
   if (!seconds) return 'unknown';
   return moment.unix(seconds).locale('en').format('DD MMM YYYY, hh:mm:ss A');
 }
 
-function formatGap(sentAt: number, deletedAt: number): string {
+export function formatGap(sentAt: number, deletedAt: number): string {
   if (!sentAt || !deletedAt) return '';
   const seconds = Math.max(0, Math.round(deletedAt / 1000 - sentAt));
   if (seconds < 60) return `${seconds}s later`;
@@ -145,7 +145,7 @@ function formatGap(sentAt: number, deletedAt: number): string {
   return `${hours}h ${minutes % 60}m later`;
 }
 
-function quote(text: string): string {
+export function quote(text: string): string {
   return text
     .split(/\r?\n/)
     .map((line) => `> ${line}`)
