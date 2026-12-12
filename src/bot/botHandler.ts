@@ -17,6 +17,8 @@ import { log } from '../utils/logger.js';
 import { resolveChatJid } from '../utils/chatTarget.js';
 import { detectMessageType } from '../utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../utils/jid.js';
+import { isJennyAddress } from '../utils/jenny.js';
+import { groupParticipants, hostInChat, jennySessionConnected, linkedAccounts } from '../session/chatAuthority.js';
 import { addressesKay } from '../utils/kayTrigger.js';
 import { initReminders } from '../utils/reminders.js';
 import { transcribeAudio, audioFormatFromMime } from '../services/speechToText.js';
@@ -145,16 +147,67 @@ export class BotHandler {
   }
 
   /**
-   * True when the message was actually written by Jenny. Anything the
-   * bot's own account sends (fromMe) is never hers, so the AI never
-   * answers messages that were sent *to* her.
+   * True when the message was actually written by Jenny. On her own linked
+   * session her messages are `fromMe`, so the logged-in number is her;
+   * everywhere else the sender has to be resolved — DMs and groups address
+   * her by privacy id (LID), which never matches a phone number on its own.
    */
-  private senderIsJenny(simplified: ReturnType<typeof this.simplified>): boolean {
+  private async senderIsJenny(simplified: ReturnType<typeof this.simplified>): Promise<boolean> {
     if (simplified.fromMe) {
       const self = this.socket.user?.id?.split(':')[0];
       return isJenny(self ? `${self}@s.whatsapp.net` : undefined);
     }
-    return isJenny(simplified.phoneJid || simplified.user_id || simplified.from);
+    return isJennyAddress(this.socket, [
+      simplified.phoneJid,
+      simplified.user_id,
+      simplified.from,
+    ]);
+  }
+
+  /**
+   * True when a *different* linked session is the one that has to handle
+   * this message, so this session stays out of the way and exactly one
+   * reply is sent.
+   *
+   * Every clone in this process sees the same traffic, and self-only mode
+   * lets Jenny through on all of them — without this rule her `.ai on`
+   * (and every later reply) would be answered twice, once by her own
+   * session and once by the bot.
+   */
+  private async shouldYieldToAnotherSession(
+    simplified: ReturnType<typeof this.simplified>,
+  ): Promise<boolean> {
+    const chat = simplified.from;
+    if (!chat) return false;
+    const isGroup = !!simplified.isGroup;
+
+    if (simplified.fromMe) {
+      // Jenny typed it herself: the host session (the bot's own account)
+      // answers whenever it is part of this chat, so the reply comes from
+      // the bot instead of her own account echoing it back at her.
+      if (!isJenny(this.socket.user?.id)) return false;
+      const sessions = await linkedAccounts();
+      if (!sessions.length) return false;
+      return hostInChat(chat, isGroup, sessions, isGroup ? await groupParticipants(this.socket, chat) : []);
+    }
+
+    // Incoming: only Jenny's messages are ever admitted on more than one
+    // session, so everyone except the host leaves them to the session that
+    // owns the chat — her own, when the bot isn't there.
+    const fromJenny = await isJennyAddress(this.socket, [
+      simplified.phoneJid,
+      simplified.user_id,
+      simplified.from,
+    ]);
+    if (!fromJenny) return false;
+
+    const sessions = await linkedAccounts();
+    if (!sessions.length) return false;
+    if (isOwnerAccount(this.socket.user?.id)) return false;
+    return (
+      hostInChat(chat, isGroup, sessions, isGroup ? await groupParticipants(this.socket, chat) : []) ||
+      jennySessionConnected(sessions)
+    );
   }
 
   /**
@@ -689,6 +742,15 @@ export class BotHandler {
 
       this.printLog(simplified);
 
+      // ── One chat, one bot ────────────────────────────────────────────────
+      // Several linked sessions watch the same chat; exactly one of them
+      // answers Jenny (the host session when it is present, otherwise her
+      // own session). The others step aside so nothing is sent twice.
+      if (await this.shouldYieldToAnotherSession(simplified)) {
+        log.info(`🤝 [${this.sessionId}] Leaving this message to the session that answers Jenny in this chat`);
+        return;
+      }
+
       // ── Access control ────────────────────────────────────────────────
       // Messages the bot itself sends via Baileys have ids starting with 3EB0.
       // Skip those unless they are a command (WhatsApp Desktop/Web also uses
@@ -717,11 +779,13 @@ export class BotHandler {
 
       if (!simplified.fromMe) {
         // Jenny (the only person who may switch Kay on) always gets through,
-        // even while the bot is running in self-only mode.
-        const jennySender =
-          isJenny(simplified.user_id) ||
-          isJenny(simplified.phoneJid) ||
-          isJenny(simplified.from);
+        // even while the bot is running in self-only mode. Her DMs arrive as
+        // a privacy id, so the id is resolved before it is compared.
+        const jennySender = await isJennyAddress(this.socket, [
+          simplified.user_id,
+          simplified.phoneJid,
+          simplified.from,
+        ]);
 
         // Self-only mode: ignore everyone else completely
         if (isSelfOnly() && !jennySender) return;
@@ -1058,7 +1122,7 @@ export class BotHandler {
           const isCalled = body?.toLowerCase() ? /(^|\s)(bot\b|bang\s*bot\b|kak\s*bot\b|mas\s*bot\b|staz\b|kay\b)/i.test(body) : false;
 
           // Kay only ever answers Jenny herself, never anyone else in the group.
-          if ((isBotMentioned || isReplyToBot || isCalled || tagAll) && isAIGroupEnabled(from) && this.senderIsJenny(simplified)) {
+          if ((isBotMentioned || isReplyToBot || isCalled || tagAll) && isAIGroupEnabled(from) && await this.senderIsJenny(simplified)) {
             // ── Daily limit: group AI ─────────────────────────────────
             if (user_id && !(simplified.fromMe || isOwner(user_id)) && premiumService.isGroupAiLimitEnabled()) {
               const groupAiCheck = await premiumService.checkGroupAiLimit(user_id);
@@ -1104,13 +1168,13 @@ export class BotHandler {
           // typed text. Transcription has to happen BEFORE the name gate —
           // we can't know whether she called for Kay until we listen.
           let heardBody = body;
-          if (aiEnabled && !body && simplified.isAudio && this.senderIsJenny(simplified)) {
+          if (aiEnabled && !body && simplified.isAudio && await this.senderIsJenny(simplified)) {
             heardBody = await this.transcribeVoiceNote(message, from);
           }
           // Kay answers only messages Jenny wrote herself, and only when she
           // calls for him ("Kay, what's the time?"). Messages other people
           // send to her — and her own ordinary chat — never wake him up.
-          const forKay = this.senderIsJenny(simplified) && addressesKay(heardBody || '');
+          const forKay = (await this.senderIsJenny(simplified)) && addressesKay(heardBody || '');
           if (aiEnabled && heardBody && forKay) {
             // Reject image/video messages — current AI model doesn't support media input
             if (simplified.isImage || simplified.isVideo || simplified.isSticker) {

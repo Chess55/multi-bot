@@ -3,7 +3,8 @@ import type { CommandModule } from "../../types/index.js";
 import type { ToolContext } from "../../types/tools.js";
 import { join } from "path";
 import aiService, { AIService } from "../../services/aiService.js";
-import { isOwner, isJenny } from "../../config/botConfig.js";
+import { isOwner } from "../../config/botConfig.js";
+import { isJennyAddress } from "../../utils/jenny.js";
 import { buildMenuCaption, sendImageWithCaption } from "../basic/help.js";
 import { getSystemPrompt } from "../../services/systemPrompt.js";
 import { stripToolCallArtifacts } from "../../utils/toolCallFilter.js";
@@ -26,9 +27,18 @@ const AICommand: CommandModule = {
   handler: async function (context, args: string[]): Promise<void> {
     const userId = context.simplified?.user_id || context.fromJid;
 
+    // Jenny may be addressed by phone number or by privacy id (LID) — DMs
+    // now arrive as a LID — and on her own linked session she is the sender
+    // (fromMe), not the chat peer, so her own number counts too.
+    const fromJenny = await isJennyAddress(
+      context.socket,
+      [userId, context.simplified?.phoneJid, context.fromJid],
+      { fromMe: context.fromMe, selfJid: context.socket?.user?.id },
+    );
+
     if (args[0]?.toLowerCase() === "on") {
       // Kay is Jenny's — only her number may switch him on.
-      if (!isJenny(userId) && !isJenny(context.simplified?.phoneJid)) {
+      if (!fromJenny) {
         await context.socket.sendMessage(context.fromJid, {
           text: "🔒 Only Jenny can switch Kay on.",
         });
@@ -132,7 +142,7 @@ const AICommand: CommandModule = {
     }
 
     // Kay only ever takes instructions from Jenny.
-    if (!isJenny(userId) && !isJenny(context.simplified?.phoneJid)) {
+    if (!fromJenny) {
       await context.socket.sendMessage(context.fromJid, {
         text: "🔒 Kay only takes instructions from Jenny.",
       });
