@@ -3,7 +3,7 @@ import type { CommandModule } from "../../types/index.js";
 import type { ToolContext } from "../../types/tools.js";
 import { join } from "path";
 import aiService, { AIService } from "../../services/aiService.js";
-import { isOwner } from "../../config/botConfig.js";
+import { isOwner, isOwnerAccount } from "../../config/botConfig.js";
 import { isJennyAddress } from "../../utils/jenny.js";
 import { buildMenuCaption, sendImageWithCaption } from "../basic/help.js";
 import { getSystemPrompt } from "../../services/systemPrompt.js";
@@ -36,11 +36,20 @@ const AICommand: CommandModule = {
       { fromMe: context.fromMe, selfJid: context.socket?.user?.id },
     );
 
+    // The bot owner may switch Kay on too, next to Jenny. On the host session
+    // the owner is the sender (fromMe), so the logged-in account decides;
+    // elsewhere the phone-number JID does.
+    const fromOwner =
+      isOwnerAccount(context.socket?.user?.id) ||
+      [context.simplified?.user_id, context.simplified?.phoneJid, context.fromJid].some(
+        (jid) => !!jid && isOwner(jid),
+      );
+
     if (args[0]?.toLowerCase() === "on") {
-      // Kay is Jenny's — only her number may switch him on.
-      if (!fromJenny) {
+      // Kay is Jenny's — her number and the owner may switch him on.
+      if (!fromJenny && !fromOwner) {
         await context.socket.sendMessage(context.fromJid, {
-          text: "🔒 Only Jenny can switch Kay on.",
+          text: "🔒 Only Jenny or the bot owner can switch Kay on.",
         });
         return;
       }
@@ -52,8 +61,11 @@ const AICommand: CommandModule = {
       const prefix = context.simplified?.matchedPrefix || context.simplified?.prefix || '.';
       const pm = context.pluginManager;
       if (pm) {
-        const caption = buildMenuCaption(pm, isOwner(userId), prefix, (count) =>
-          `✅ *AI mode ON* — I'm all yours, Jenny 💕\n${count} commands · prefix ${prefix}\nJust call my name (Kay) and talk to me anytime 🥰`,
+        const greeting = fromJenny
+          ? "✅ *AI mode ON* — I'm all yours, Jenny 💕"
+          : "✅ *AI mode ON* — Kay is online 💕";
+        const caption = buildMenuCaption(pm, isOwner(userId) || fromOwner, prefix, (count) =>
+          `${greeting}\n${count} commands · prefix ${prefix}\nJust call my name (Kay) and talk to me anytime 🥰`,
         );
         await sendImageWithCaption(
           context.socket,
@@ -141,10 +153,10 @@ const AICommand: CommandModule = {
       return;
     }
 
-    // Kay only ever takes instructions from Jenny.
-    if (!fromJenny) {
+    // Kay only ever takes instructions from Jenny and the bot owner.
+    if (!fromJenny && !fromOwner) {
       await context.socket.sendMessage(context.fromJid, {
-        text: "🔒 Kay only takes instructions from Jenny.",
+        text: "🔒 Kay only takes instructions from Jenny and the bot owner.",
       });
       return;
     }
@@ -162,7 +174,7 @@ const AICommand: CommandModule = {
       await context.socket.sendMessage(context.fromJid, {
         text: `📖 *Cara Penggunaan AI:*
 
-• ${context.simplified?.prefix || "."}ai on - Aktifkan mode AI (hanya Jenny)
+• ${context.simplified?.prefix || "."}ai on - Aktifkan mode AI (Jenny atau owner)
 • ${context.simplified?.prefix || "."}ai off - Nonaktifkan mode AI
 • ${context.simplified?.prefix || "."}ai <pertanyaan> - Tanya AI langsung
 • ${context.simplified?.prefix || "."}ai clear - Bersihkan percakapan
