@@ -13,6 +13,12 @@ export interface BotConfig {
   ownerNumbers: string[];
   /** The only number allowed to switch Kay (the AI) on — Jenny */
   jennyNumbers: string[];
+  /**
+   * Jenny's privacy ids (LIDs). WhatsApp often addresses her by LID instead of
+   * her number, and no LID can ever equal a phone number, so the ids are
+   * listed here and matched as identities of their own.
+   */
+  jennyLids: string[];
   prefixes: string[];
   maintenance: boolean;
   maintenanceMessage?: string;
@@ -26,6 +32,14 @@ export interface BotConfig {
 
 let config: BotConfig | null = null;
 
+/** "a, b ,c" → ["a","b","c"] (empty entries dropped). */
+function listFrom(value?: string | null): string[] {
+  return (value || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
 export function loadConfig(): BotConfig {
   if (config !== null) {
     return config;
@@ -35,6 +49,7 @@ export function loadConfig(): BotConfig {
   const defaultConfig: BotConfig = {
     ownerNumbers: [],
     jennyNumbers: [],
+    jennyLids: [],
     prefixes: ['.'],
     maintenance: false,
     maintenanceMessage: '🔧 Bot is under maintenance. Please try again later.',
@@ -43,15 +58,18 @@ export function loadConfig(): BotConfig {
     publicInGroups: false,
   };
 
-  // Try to load from config.json
+  // config.json is optional (the production image ships the app without it and
+  // configures everything through the platform environment instead).
   const configPath = join(__dirname, '../../config.json');
+  let fromFile: BotConfig = defaultConfig;
 
   if (existsSync(configPath)) {
     try {
       const configData = JSON.parse(readFileSync(configPath, 'utf-8'));
-      config = {
+      fromFile = {
         ownerNumbers: configData.ownerNumbers || defaultConfig.ownerNumbers,
         jennyNumbers: configData.jennyNumbers || defaultConfig.jennyNumbers,
+        jennyLids: configData.jennyLids || defaultConfig.jennyLids,
         prefixes: configData.prefixes || defaultConfig.prefixes,
         maintenance: configData.maintenance ?? defaultConfig.maintenance,
         maintenanceMessage: configData.maintenanceMessage || defaultConfig.maintenanceMessage,
@@ -59,26 +77,42 @@ export function loadConfig(): BotConfig {
         publicCommands: (configData.publicCommands || []).map((c: string) => c.toLowerCase()),
         publicInGroups: configData.publicInGroups ?? false,
       };
-      return config;
     } catch (error) {
       console.error('❌ [BotConfig] Failed to load config.json:', error);
     }
   }
 
-  // Fallback to environment variables
-  const ownerNumbersEnv = process.env.OWNER_NUMBERS || '';
-  const prefixesEnv = process.env.PREFIXES || '.';
+  // Environment overrides win, and are the only source when config.json is not
+  // shipped. Lists are merged (a value present in either place stays valid) so
+  // that an environment file can never silently drop Jenny or the owner;
+  // switches take the environment value when it is set.
+  const env = process.env;
+  const mergeList = (fromConfig: string[], fromEnv?: string): string[] =>
+    Array.from(new Set([...fromConfig, ...listFrom(fromEnv)]));
+  const pickBool = (fromConfig: boolean, fromEnv?: string): boolean =>
+    fromEnv !== undefined ? fromEnv === 'true' : fromConfig;
 
   config = {
-    ownerNumbers: ownerNumbersEnv.split(',').map(n => n.trim()).filter(n => n.length > 0),
-    jennyNumbers: (process.env.JENNY_NUMBERS || '').split(',').map(n => n.trim()).filter(n => n.length > 0),
-    prefixes: prefixesEnv.split(',').map(p => p.trim()).filter(p => p.length > 0),
-    maintenance: process.env.MAINTENANCE === 'true',
-    maintenanceMessage: process.env.MAINTENANCE_MESSAGE || defaultConfig.maintenanceMessage,
-    selfOnly: process.env.SELF_ONLY === 'true',
-    publicCommands: (process.env.PUBLIC_COMMANDS || '').split(',').map(c => c.trim().toLowerCase()).filter(Boolean),
-    publicInGroups: process.env.PUBLIC_IN_GROUPS === 'true',
+    ownerNumbers: mergeList(fromFile.ownerNumbers, env.OWNER_NUMBERS),
+    jennyNumbers: mergeList(fromFile.jennyNumbers, env.JENNY_NUMBERS),
+    jennyLids: mergeList(fromFile.jennyLids, env.JENNY_LIDS),
+    prefixes: mergeList(fromFile.prefixes, env.PREFIXES),
+    maintenance: pickBool(fromFile.maintenance, env.MAINTENANCE),
+    maintenanceMessage: env.MAINTENANCE_MESSAGE || fromFile.maintenanceMessage,
+    selfOnly: pickBool(fromFile.selfOnly, env.SELF_ONLY),
+    publicCommands: mergeList(fromFile.publicCommands, env.PUBLIC_COMMANDS).map((c) =>
+      c.toLowerCase(),
+    ),
+    publicInGroups: pickBool(fromFile.publicInGroups, env.PUBLIC_IN_GROUPS),
   };
+
+  console.log(
+    `⚙️ [BotConfig] source=${existsSync(configPath) ? 'config.json+env' : 'env only'} ` +
+      `owner=${config.ownerNumbers.join(',') || '-'} ` +
+      `jenny=${config.jennyNumbers.join(',') || '-'} ` +
+      `jennyLids=${config.jennyLids.join(',') || '-'} ` +
+      `prefixes=${config.prefixes.join('|') || '-'} selfOnly=${config.selfOnly}`,
+  );
 
   return config;
 }
@@ -105,13 +139,22 @@ function digitsOf(value?: string | null): string {
 
 /**
  * True for Jenny — the only person allowed to switch Kay on.
- * Accepts a phone-number JID (with or without a device suffix) or a bare
- * number. Privacy ids (LIDs) never match: pass the alternate phone JID.
+ * Accepts a phone-number JID (with or without a device suffix), a bare
+ * number, or one of her configured privacy ids (LIDs), because WhatsApp
+ * often addresses her by LID and a LID is never equal to her number.
  */
 export function isJenny(jid?: string | null): boolean {
+  if (!jid) return false;
+  const cfg = loadConfig();
+
+  const user = jid.split('@')[0].split(':')[0].toLowerCase();
+  if (user && cfg.jennyLids.some((lid) => lid.split('@')[0].split(':')[0].toLowerCase() === user)) {
+    return true;
+  }
+
   const sender = digitsOf(jid);
   if (!sender) return false;
-  return loadConfig().jennyNumbers
+  return cfg.jennyNumbers
     .map(digitsOf)
     .filter(Boolean)
     .some((n) => sender === n || sender.endsWith(n));

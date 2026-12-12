@@ -450,6 +450,13 @@ test('privacy ids resolve to Jenny, and only she unlocks', async () => {
   assert.equal(await isJennyAddress(socket, ['999888777666@lid']), false, 'a stranger’s LID does not');
   assert.equal(await isJennyAddress(undefined, [undefined]), false);
 
+  // Her privacy id is an identity of its own: WhatsApp hands it out instead of
+  // her number, and it must work even when no mapping is available at all.
+  assert.equal(isJenny('193196336382197@lid'), true, 'her configured LID is her');
+  assert.equal(isJenny('193196336382197:8@lid'), true, 'device suffix does not hide the LID');
+  assert.equal(await isJennyAddress(undefined, ['193196336382197:8@lid']), true, 'no mapping needed');
+  assert.equal(isJenny('218352446402663@lid'), false, 'another person’s LID is not her');
+
   // Her own session: she is the sender (fromMe), the peer is irrelevant.
   assert.equal(
     await isJennyAddress(undefined, ['999888777666@lid'], {
