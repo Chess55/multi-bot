@@ -480,6 +480,33 @@ test('privacy ids resolve to Jenny, and only she unlocks', async () => {
   );
 });
 
+test('a privacy id still resolves when WhatsApp withholds the mapping', async () => {
+  const sessionManager = (await import('../src/session/sessionManager.js')).default;
+  const original = sessionManager.getAllSessions;
+
+  // No mapping from WhatsApp: Jenny's own linked session is the only source.
+  sessionManager.getAllSessions = async () =>
+    new Map([
+      ['guest_jenny', { user: { id: '233545786628:4@s.whatsapp.net', lid: '193196336382197@lid' } }],
+      ['guest_friend', { user: { id: '233505746530:2@s.whatsapp.net', lid: '218352446402663@lid' } }],
+    ]) as never;
+
+  try {
+    assert.equal(
+      await isJennyAddress(undefined, ['193196336382197@lid']),
+      true,
+      'her own session knows her privacy id',
+    );
+    assert.equal(
+      await isJennyAddress(undefined, ['218352446402663@lid']),
+      false,
+      'a friend linked in the same process is still not her',
+    );
+  } finally {
+    sessionManager.getAllSessions = original;
+  }
+});
+
 test('exactly one linked session owns a chat', () => {
   const owner = getOwnerNumbers()[0]?.split('@')[0];
   assert.ok(owner, 'config.json must name the owner');
