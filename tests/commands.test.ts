@@ -11,7 +11,9 @@ import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js'
 import { formatDeletedReport } from '../src/services/deletedMessages.js';
 import { detectMessageType } from '../src/utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../src/utils/jid.js';
-import { isJenny } from '../src/config/botConfig.js';
+import { isJenny, getOwnerNumbers } from '../src/config/botConfig.js';
+import { isJennyAddress, resolvePhoneJid } from '../src/utils/jenny.js';
+import { hostInChat, jennySessionConnected } from '../src/session/chatAuthority.js';
 import { setAIModeEnabled } from '../src/services/aiModePersistence.js';
 import { addressesKay } from '../src/utils/kayTrigger.js';
 import { allTools } from '../src/tools/definitions/index.js';
@@ -370,6 +372,136 @@ test("Jenny's unlock shows Kay's picture with his commands", async () => {
 
   // Restore: this run just switched AI mode on for Jenny's test id.
   await setAIModeEnabled('233545786628@s.whatsapp.net', false);
+});
+
+test('a privacy-id sender is recognised as Jenny and unlocks Kay', async () => {
+  const entry = byName.get('ai');
+  assert.ok(entry, '.ai must exist');
+
+  const { sent, context } = createHarness('test-ai-unlock-lid');
+  // Her DM arrives as a LID; WhatsApp maps that id back to her number.
+  context.fromMe = false;
+  context.simplified.fromMe = false;
+  context.simplified.user_id = '193196336382197@lid';
+  context.simplified.phoneJid = '193196336382197@lid';
+  context.socket.signalRepository = {
+    lidMapping: {
+      getPNForLID: async (lid: string) =>
+        lid === '193196336382197@lid' ? '233545786628@s.whatsapp.net' : undefined,
+    },
+  };
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, ['on']);
+
+  assert.equal(sent.length, 1, 'the unlock card is the only message sent');
+  assert.ok(sent[0].payload?.image, 'a resolved LID must still get Kay’s picture');
+  assert.ok(!/Only Jenny/i.test(String(sent[0].payload?.caption || sent[0].payload?.text || '')));
+
+  await setAIModeEnabled('193196336382197@lid', false);
+});
+
+test('on her own linked session Jenny is the sender, not the chat peer', async () => {
+  const entry = byName.get('ai');
+  assert.ok(entry, '.ai must exist');
+
+  const { sent, context } = createHarness('test-ai-unlock-self');
+  // She types `.ai on` herself: `fromMe`, and the peer is someone else
+  // entirely — only the logged-in number says who she is.
+  context.fromMe = true;
+  context.simplified.fromMe = true;
+  context.simplified.user_id = '999888777666@lid';
+  context.simplified.phoneJid = '999888777666@lid';
+  context.socket.user = { id: '233545786628:3@s.whatsapp.net' };
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, ['on']);
+
+  assert.equal(sent.length, 1, 'the unlock card is the only message sent');
+  assert.ok(sent[0].payload?.image, 'her own session must show Kay’s picture');
+
+  await setAIModeEnabled('999888777666@lid', false);
+});
+
+test('privacy ids resolve to Jenny, and only she unlocks', async () => {
+  const socket: any = {
+    signalRepository: {
+      lidMapping: {
+        getPNForLID: async (lid: string) =>
+          lid === '193196336382197@lid' ? '233545786628@s.whatsapp.net' : undefined,
+      },
+    },
+  };
+
+  assert.equal(await isJennyAddress(socket, ['193196336382197@lid']), true, 'her LID resolves');
+  assert.equal(await isJennyAddress(socket, ['233545786628@s.whatsapp.net']), true, 'her number matches');
+  assert.equal(await isJennyAddress(socket, ['999888777666@lid']), false, 'a stranger’s LID does not');
+  assert.equal(await isJennyAddress(undefined, [undefined]), false);
+
+  // Her own session: she is the sender (fromMe), the peer is irrelevant.
+  assert.equal(
+    await isJennyAddress(undefined, ['999888777666@lid'], {
+      fromMe: true,
+      selfJid: '233545786628:9@s.whatsapp.net',
+    }),
+    true,
+    'the logged-in number counts when she types herself',
+  );
+  assert.equal(
+    await isJennyAddress(undefined, ['999888777666@lid'], {
+      fromMe: true,
+      selfJid: '999999999999:2@s.whatsapp.net',
+    }),
+    false,
+    'anyone else’s own session stays outside',
+  );
+
+  assert.equal(
+    await resolvePhoneJid(socket, '193196336382197@lid'),
+    '233545786628@s.whatsapp.net',
+    'LIDs are translated',
+  );
+  assert.equal(
+    await resolvePhoneJid(socket, '233545786628@s.whatsapp.net'),
+    '233545786628@s.whatsapp.net',
+    'phone numbers pass through untouched',
+  );
+});
+
+test('exactly one linked session owns a chat', () => {
+  const owner = getOwnerNumbers()[0]?.split('@')[0];
+  assert.ok(owner, 'config.json must name the owner');
+
+  const host = { sessionId: 'guest_host', id: `${owner}:12@s.whatsapp.net`, lid: '228956703830109@lid' };
+  const jenny = { sessionId: 'guest_jenny', id: '233545786628:4@s.whatsapp.net', lid: '193196336382197@lid' };
+  const friend = { sessionId: 'guest_friend', id: '233505746530@s.whatsapp.net' };
+  const sessions = [host, jenny, friend];
+
+  // A DM with the bot is owned by the host — replies come from the bot.
+  assert.equal(hostInChat('228956703830109@lid', false, sessions), true, 'host addressed by LID');
+  assert.equal(hostInChat(`${owner}:7@s.whatsapp.net`, false, sessions), true, 'host addressed by number');
+  assert.equal(hostInChat('233505746530@s.whatsapp.net', false, sessions), false, 'a friend’s DM is not the bot’s');
+
+  // Groups: whoever the host is a member of.
+  const group = '120363412110989065@g.us';
+  assert.equal(hostInChat(group, true, sessions, ['228956703830109@lid']), true, 'host is in the group');
+  assert.equal(hostInChat(group, true, sessions, ['233505746530@s.whatsapp.net']), false, 'host is not');
+
+  // When the bot isn't there, Jenny's own session answers her.
+  assert.equal(jennySessionConnected(sessions), true);
+  assert.equal(jennySessionConnected([host, friend]), false, 'no bot, no Jenny session → nobody claims the chat');
 });
 
 test('Kay only wakes up when Jenny actually calls his name', () => {
