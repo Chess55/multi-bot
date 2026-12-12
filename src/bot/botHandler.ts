@@ -1321,7 +1321,13 @@ export class BotHandler {
                 return;
               }
             }
-            await this.handleAIMessage(simplified, heardBody, from, message);
+            await this.handleAIMessage(
+              simplified,
+              heardBody,
+              from,
+              message,
+              fromJenny ? 'jenny' : fromOwner ? 'owner' : 'guest',
+            );
             return;
           }
         } catch (error) {
@@ -1571,7 +1577,7 @@ export class BotHandler {
     }
   }
 
-  private async handleAIMessage(simplified: ReturnType<typeof this.simplified>, message: string, to: string, originalMessage: WAMessage): Promise<void> {
+  private async handleAIMessage(simplified: ReturnType<typeof this.simplified>, message: string, to: string, originalMessage: WAMessage, audience: 'jenny' | 'owner' | 'guest' = 'guest'): Promise<void> {
     try {
       const userId = simplified.user_id || to;
 
@@ -1583,7 +1589,7 @@ export class BotHandler {
       const aiService = await import('../services/aiService.js');
       const { getSystemPrompt } = await import('../services/systemPrompt.js');
 
-      const systemPrompt = getSystemPrompt();
+      const systemPrompt = getSystemPrompt(audience);
 
       await this.socket.sendPresenceUpdate('composing', to).catch(() => {});
 
