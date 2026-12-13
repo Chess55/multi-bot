@@ -3,7 +3,7 @@ import type { CommandModule } from "../../types/index.js";
 import type { ToolContext } from "../../types/tools.js";
 import { join } from "path";
 import aiService, { AIService } from "../../services/aiService.js";
-import { isOwner, isOwnerAccount } from "../../config/botConfig.js";
+import { isOwner, isOwnerAccount, isJenny } from "../../config/botConfig.js";
 import { isJennyAddress } from "../../utils/jenny.js";
 import { buildMenuCaption, sendImageWithCaption } from "../basic/help.js";
 import { getSystemPrompt } from "../../services/systemPrompt.js";
@@ -63,7 +63,7 @@ const AICommand: CommandModule = {
       if (pm) {
         const greeting = fromJenny
           ? "✅ *AI mode ON* — I'm all yours, Jenny 💕"
-          : "✅ *AI mode ON* — Kay is online 💕";
+          : "✅ *AI mode ON* — Ready when you are, boss 💪";
         const caption = buildMenuCaption(pm, isOwner(userId) || fromOwner, prefix, (count) =>
           `${greeting}\n${count} commands · prefix ${prefix}\nJust call my name (Kay) and talk to me anytime 🥰`,
         );
@@ -200,7 +200,7 @@ ${isOwner(userId) ? `• ${context.simplified?.prefix || "."}ai model <nama mode
       await aiService.chatWithTools(
         userId,
         question,
-        getSystemPrompt(),
+        getSystemPrompt(fromJenny ? "jenny" : fromOwner ? "owner" : "guest"),
         (chunk) => {
           if (chunk.done) return;
           if (chunk.phase === "progress") return; // jangan tangkap ack sebagai final
@@ -245,7 +245,8 @@ export function handleAIMessage(
   userId: string,
   message: string,
 ): Promise<string> {
-  return aiService.chat(userId, message, getSystemPrompt());
+  const audience = isJenny(userId) ? "jenny" : isOwner(userId) ? "owner" : "guest";
+  return aiService.chat(userId, message, getSystemPrompt(audience));
 }
 
 export function clearAISession(userId: string): void {
