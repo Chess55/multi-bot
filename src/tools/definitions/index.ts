@@ -39,6 +39,11 @@ import {
 } from "./generateImage.js";
 
 import {
+  definition as universityOfGhanaDef,
+  execute as executeUniversityOfGhana,
+} from "./universityOfGhana.js";
+
+import {
   definition as calculateDef,
   execute as executeCalculate,
 } from "./calculate.js";
@@ -210,6 +215,11 @@ export const allTools: Array<{
     name: "generate_image",
     definition: generateImageDef,
     execute: executeGenerateImage,
+  },
+  {
+    name: "university_of_ghana",
+    definition: universityOfGhanaDef,
+    execute: executeUniversityOfGhana,
   },
   {
     name: "calculate",
