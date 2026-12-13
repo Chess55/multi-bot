@@ -9,6 +9,13 @@ import { extractViewOnceMedia } from '../src/plugins/basic/viewOnce.js';
 import { planSearchSources } from '../src/plugins/media/music.js';
 import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js';
 import { formatDeletedReport } from '../src/services/deletedMessages.js';
+import {
+  cacheStatus,
+  describeStatusContent,
+  forgetStatus,
+  formatStatusReport,
+  getStatusRecord,
+} from '../src/services/statusMedia.js';
 import { detectMessageType } from '../src/utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../src/utils/jid.js';
 import { isJenny, getOwnerNumbers } from '../src/config/botConfig.js';
@@ -26,6 +33,7 @@ const SETTINGS_FILES = [
   'view-once-settings.json',
   'status-settings.json',
   'anti-delete-settings.json',
+  'status-media.json',
   'kay-memory.json',
   'reminders.json',
 ];
@@ -879,6 +887,88 @@ test('deleted-message details identify people by phone number, never by privacy 
   assert.doesNotMatch(legacy, /81501987332185/);
   assert.doesNotMatch(legacy, /\*Number:\*/);
   assert.doesNotMatch(legacy, /Deleted by/);
+});
+
+test('deleted-status reports identify the poster by number, never by privacy id', () => {
+  const report = formatStatusReport(
+    {
+      id: 'st-1',
+      posterJid: '233505746530@s.whatsapp.net',
+      posterName: 'Ama',
+      type: 'image',
+      text: 'beach day',
+      mediaPath: '/tmp/recovered-status.jpg',
+      postedAt: 1_796_784_000,
+      savedAt: 1_796_784_100_000,
+    },
+    1_796_784_300_000,
+  );
+
+  assert.match(report, /Deleted status recovered/);
+  assert.match(report, /👤 \*Posted by:\* Ama/);
+  assert.match(report, /📱 \*Number:\* 233505746530/);
+  assert.match(report, /📝 \*Type:\* photo/);
+  assert.match(report, /\*Caption:\*/);
+  assert.match(report, /> beach day/);
+  assert.match(report, /Deleted status.*\n/);
+  assert.doesNotMatch(report, /\*Number:\* 81501/);
+
+  // A record that only knows the LID must not invent a phone number.
+  const lidOnly = formatStatusReport({
+    id: 'st-2',
+    posterJid: '81501987332185@lid',
+    type: 'text',
+    text: 'vanished status',
+    postedAt: 1_796_784_000,
+    savedAt: 1_796_784_100_000,
+  });
+  assert.match(lidOnly, /\*Status:\*/);
+  assert.doesNotMatch(lidOnly, /81501987332185/);
+  assert.doesNotMatch(lidOnly, /\*Number:\*/);
+});
+
+test('status descriptions keep media captions and text, and ignore noise', () => {
+  assert.deepEqual(describeStatusContent({ imageMessage: { caption: 'hi', mimetype: 'image/jpeg' } }), {
+    type: 'image',
+    text: 'hi',
+    mimetype: 'image/jpeg',
+  });
+  assert.deepEqual(describeStatusContent({ extendedTextMessage: { text: 'later deleted' } }), {
+    type: 'text',
+    text: 'later deleted',
+  });
+  assert.equal(describeStatusContent({ reactionMessage: { text: '❤️' } }), undefined);
+  assert.equal(describeStatusContent({ protocolMessage: { type: 0 } }), undefined);
+  assert.equal(describeStatusContent(undefined), undefined);
+});
+
+test('a text status is kept so its deletion can still be reported', async () => {
+  const status = {
+    key: {
+      id: 'status-text-1',
+      remoteJid: 'status@broadcast',
+      participant: '81501987332185@lid',
+      participantAlt: '233505746530@s.whatsapp.net',
+    },
+    message: { extendedTextMessage: { text: 'later deleted' } },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    pushName: 'Ama',
+  };
+
+  try {
+    const saved = await cacheStatus({} as any, 'status-test', status as any);
+    assert.ok(saved, 'the status is saved');
+    assert.equal(saved!.type, 'text');
+    assert.equal(saved!.text, 'later deleted');
+    assert.equal(saved!.posterJid, '233505746530@s.whatsapp.net', 'the phone JID is preferred');
+    assert.equal(getStatusRecord('status-text-1')?.text, 'later deleted');
+
+    // The same status delivered to another linked session is not saved twice.
+    const again = await cacheStatus({} as any, 'status-test-2', status as any);
+    assert.equal(again?.savedAt, saved!.savedAt);
+  } finally {
+    forgetStatus('status-text-1');
+  }
 });
 
 test('anti-delete caches the phone JID from a LID-addressed group message', () => {
