@@ -72,6 +72,9 @@ COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/prisma ./prisma
 # Dashboard assets (index.html, script.js, images) served by the web server.
 COPY --from=builder /app/public ./public
+# Default settings (owners, Jenny's number/LIDs, prefixes). The platform
+# environment still overrides every value it defines.
+COPY --from=builder /app/config.json ./config.json
 
 ENV NODE_ENV=production
 
