@@ -345,6 +345,40 @@ test('only Jenny can switch Kay on', async () => {
   assert.match(String(sent[0].payload?.text || ''), /Only Jenny/i);
 });
 
+test('the bot owner can also switch Kay on', async () => {
+  const entry = byName.get('ai');
+  assert.ok(entry, '.ai must exist');
+
+  const owner = getOwnerNumbers()[0]?.split('@')[0];
+  assert.ok(owner, 'config.json must name the owner');
+
+  const { sent, context } = createHarness('test-ai-owner');
+  // His own host session: `fromMe`, and the peer is the account's own LID, so
+  // only the logged-in number identifies him.
+  context.fromMe = true;
+  context.simplified.fromMe = true;
+  context.simplified.user_id = '228956703830109@lid';
+  context.fromJid = '228956703830109@lid';
+  context.socket.user = { id: `${owner}:8@s.whatsapp.net`, lid: '228956703830109:8@lid' };
+  context.pluginManager = {
+    getAllCommands: () => commands.map(({ module }) => ({ config: module.config, plugin: 'test' })),
+    getCommand: (name: string) => {
+      const found = byName.get(name.toLowerCase());
+      return found ? { config: found.module.config, plugin: 'test' } : undefined;
+    },
+  };
+
+  await entry.module.handler(context, ['on']);
+
+  assert.equal(sent.length, 1, 'the unlock card is the only message sent');
+  assert.ok(sent[0].payload?.image, 'the owner gets the same unlock card');
+  const caption = String(sent[0].payload?.caption || '');
+  assert.match(caption, /AI mode ON/i);
+  assert.doesNotMatch(caption, /all yours, Jenny/i, 'no Jenny-only wording for the owner');
+
+  await setAIModeEnabled('228956703830109@lid', false);
+});
+
 test("Jenny's unlock shows Kay's picture with his commands", async () => {
   const entry = byName.get('ai');
   assert.ok(entry, '.ai must exist');

@@ -171,6 +171,29 @@ export class BotHandler {
   }
 
   /**
+   * True when the message was written by the bot owner himself (Maxmillian).
+   * On his own host session his messages are `fromMe`, so the logged-in
+   * account decides; elsewhere the sender's number does.
+   */
+  private async senderIsOwner(simplified: ReturnType<typeof this.simplified>): Promise<boolean> {
+    if (simplified.fromMe) return isOwnerAccount(this.socket.user?.id);
+    return this.isOwnerJid(simplified);
+  }
+
+  /** Phone-number form of the sender is the owner, after LID resolution. */
+  private async isOwnerJid(simplified: ReturnType<typeof this.simplified>): Promise<boolean> {
+    for (const jid of [simplified.phoneJid, simplified.user_id, simplified.from]) {
+      if (!jid) continue;
+      if (isOwner(jid)) return true;
+      if (isLidJid(jid)) {
+        const pn = await this.asPhoneJid(jid);
+        if (pn && pn !== jid && isOwner(pn)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * True when a *different* linked session is the one that has to handle
    * this message, so this session stays out of the way and exactly one
    * reply is sent.
@@ -1256,17 +1279,19 @@ export class BotHandler {
           const targetUserId = user_id || simplified.from || '';
           // Dua lapis: sync cache (no overhead) || async DB fallback (cold cache)
           const aiEnabled = isAIModeEnabled(targetUserId) || await isAIModeEnabledAsync(targetUserId);
-          // Jenny's voice notes are heard first, then treated exactly like
-          // typed text. Transcription has to happen BEFORE the name gate —
-          // we can't know whether she called for Kay until we listen.
+          // Kay talks to Jenny and to the bot owner. Voice notes are heard
+          // first, then treated exactly like typed text — the name gate cannot
+          // run until the audio is transcribed.
+          const fromJenny = await this.senderIsJenny(simplified);
+          const fromOwner = await this.senderIsOwner(simplified);
           let heardBody = body;
-          if (aiEnabled && !body && simplified.isAudio && await this.senderIsJenny(simplified)) {
+          if (aiEnabled && !body && simplified.isAudio && (fromJenny || fromOwner)) {
             heardBody = await this.transcribeVoiceNote(message, from);
           }
-          // Kay answers only messages Jenny wrote herself, and only when she
-          // calls for him ("Kay, what's the time?"). Messages other people
-          // send to her — and her own ordinary chat — never wake him up.
-          const forKay = (await this.senderIsJenny(simplified)) && addressesKay(heardBody || '');
+          // Kay answers only messages Jenny or the owner wrote themselves, and
+          // only when they call for him ("Kay, what's the time?"). Messages
+          // other people send to them never wake him up.
+          const forKay = (fromJenny || fromOwner) && addressesKay(heardBody || '');
           if (aiEnabled && heardBody && forKay) {
             // Reject image/video messages — current AI model doesn't support media input
             if (simplified.isImage || simplified.isVideo || simplified.isSticker) {
