@@ -30,8 +30,33 @@ export interface CachedMessage {
 /** How long a cached message stays eligible for recovery. */
 const TTL_MS = 24 * 60 * 60 * 1000;
 
-/** Upper bound per session so long-running bots do not grow forever. */
-const MAX_PER_SESSION = 5000;
+/**
+ * Upper bound per session so long-running bots do not grow forever. Content is
+ * stripped to the fields needed for a later media download/report because 11
+ * linked sessions share one 512 MB Node heap.
+ */
+const MAX_PER_SESSION = 800;
+
+/** Remove bulky fields (thumbnails, context blobs) that are never needed after caching. */
+function slimContent(content: any, depth = 0): any {
+  if (!content || typeof content !== 'object' || depth > 8) return content;
+  if (content instanceof Uint8Array || Buffer.isBuffer(content)) return content;
+  if (Array.isArray(content)) return content.map((item) => slimContent(item, depth + 1));
+
+  const slim: Record<string, any> = {};
+  for (const [key, value] of Object.entries(content)) {
+    if (
+      key === 'jpegThumbnail' ||
+      key === 'contextInfo' ||
+      key === 'messageContextInfo' ||
+      key === 'senderKeyDistributionMessage'
+    ) {
+      continue;
+    }
+    slim[key] = slimContent(value, depth + 1);
+  }
+  return slim;
+}
 
 const stores = new Map<string, Map<string, CachedMessage>>();
 
@@ -75,8 +100,6 @@ function extractText(content: any): string | undefined {
 }
 
 function prune(store: Map<string, CachedMessage>, now: number): void {
-  if (store.size <= MAX_PER_SESSION) return;
-
   for (const [key, entry] of store) {
     if (now - entry.cachedAt > TTL_MS) {
       store.delete(key);
@@ -113,7 +136,11 @@ export function cacheMessage(sessionId: string, message: WAMessage): CachedMessa
     timestamp: Number(message.messageTimestamp || 0),
     type,
     text: extractText(normalized),
-    raw: { ...message, message: normalized },
+    raw: {
+      key: message.key,
+      message: slimContent(normalized),
+      messageTimestamp: message.messageTimestamp,
+    } as WAMessage,
     cachedAt: Date.now(),
   };
 

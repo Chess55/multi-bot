@@ -6,6 +6,7 @@ import { createSession, loadActiveSessions, disconnectAllSessions, getAllSession
 import prisma from './database/prisma.js';
 import { registerAllTools } from './tools/index.js';
 import { premiumService } from './services/premiumService.js';
+import { runStorageMaintenance, startStorageMaintenance } from './services/storageMaintenance.js';
 // Set console encoding to UTF-8 for emoji support on Windows. Only a TTY
 // exposes setEncoding(); when output is redirected to a file or pipe the
 // stream is already byte-oriented and this call would throw.
@@ -20,6 +21,11 @@ if (process.platform === 'win32') {
 
 // Load environment variables
 dotenv.config();
+
+// Free the Railway volume from stale/orphaned media as early as possible and
+// keep it trimmed while the bot runs (statuses, anti-delete media, view-once).
+runStorageMaintenance({ startup: true });
+startStorageMaintenance();
 
 // Start web server (after dotenv so env vars are available)
 import('./server.js')
