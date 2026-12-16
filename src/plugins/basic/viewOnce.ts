@@ -6,14 +6,12 @@ import path from 'path';
 import { log } from '../../utils/logger.js';
 import { selfChatJid } from '../../utils/chatTarget.js';
 import { isAutoViewOnceEnabled } from '../../services/viewOnceSettings.js';
+import { FREE_RESERVE_BYTES, formatBytes, freeDiskBytes } from '../../utils/disk.js';
 
 // Keep captured media under data/ so a single persistent volume covers
 // settings, recovered messages, and media (Railway mounts one volume).
+// Directory creation happens on demand so a full volume at boot cannot crash.
 const VIEW_ONCE_DIR = path.join(process.cwd(), 'data', 'view-once-media');
-
-if (!fs.existsSync(VIEW_ONCE_DIR)) {
-  fs.mkdirSync(VIEW_ONCE_DIR, { recursive: true });
-}
 
 type MediaType = 'image' | 'video' | 'audio';
 
@@ -36,7 +34,14 @@ interface SessionStore {
 const STORAGE_TTL_MS = 30 * 60 * 1000;
 
 /** Keep at most this many chats cached per session. */
-const MAX_STORED_CHATS = 500;
+const MAX_STORED_CHATS = 200;
+
+/** Bound both copies of the view-once index per session. */
+const MAX_STORED_IDS = MAX_STORED_CHATS * 4;
+
+/** View-once files on disk are disposable after the capture window. */
+const MAX_VIEW_ONCE_FILE_AGE_MS = 2 * 60 * 60 * 1000;
+const MAX_VIEW_ONCE_DIR_BYTES = Math.max(5, Number(process.env.VIEW_ONCE_MEDIA_MAX_MB) || 30) * 1024 * 1024;
 
 /** Abort a media download that stalls instead of hanging forever. */
 const DOWNLOAD_TIMEOUT_MS = 20_000;
@@ -194,24 +199,44 @@ function storeViewOnce(
     message,
     mediaType,
     timestamp: Date.now(),
-    buffer,
+    // Once the bytes are on disk, do not keep a second copy in the Node heap.
+    buffer: filepath ? undefined : buffer,
     filepath,
   };
 
   store.byChat.set(chatId, stored);
   if (messageId) store.byId.set(messageId, stored);
 
-  if (store.byChat.size > MAX_STORED_CHATS) {
-    const cutoff = Date.now() - STORAGE_TTL_MS;
-    for (const [jid, entry] of store.byChat) {
-      if (entry.timestamp < cutoff) {
-        store.byChat.delete(jid);
-        if (entry.messageId) store.byId.delete(entry.messageId);
-      }
+  pruneStore(store);
+  return stored;
+}
+
+/** Forget expired entries and enforce the per-session caps. */
+function pruneStore(store: SessionStore): void {
+  const cutoff = Date.now() - STORAGE_TTL_MS;
+
+  for (const [jid, entry] of store.byChat) {
+    if (entry.timestamp < cutoff) {
+      store.byChat.delete(jid);
+      if (entry.messageId) store.byId.delete(entry.messageId);
     }
   }
+  for (const [id, entry] of store.byId) {
+    if (entry.timestamp < cutoff) store.byId.delete(id);
+  }
 
-  return stored;
+  while (store.byChat.size > MAX_STORED_CHATS) {
+    const oldest = store.byChat.entries().next().value as [string, StoredViewOnce] | undefined;
+    if (!oldest) break;
+    const [jid, entry] = oldest;
+    store.byChat.delete(jid);
+    if (entry.messageId) store.byId.delete(entry.messageId);
+  }
+  while (store.byId.size > MAX_STORED_IDS) {
+    const oldest = store.byId.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    store.byId.delete(oldest);
+  }
 }
 
 function getViewOnceById(sessionId: string, messageId?: string): StoredViewOnce | null {
@@ -259,6 +284,21 @@ const senderCopies = new Map<string, SenderCopy[]>();
 const SENDER_COPY_WINDOW_MS = 5 * 60 * 1000;
 const MAX_SENDER_COPIES = 8;
 
+/** Drop expired sender-copy keys so the map cannot grow with every chat. */
+function pruneSenderCopies(): void {
+  const cutoff = Date.now() - SENDER_COPY_WINDOW_MS;
+  for (const [key, list] of senderCopies) {
+    const fresh = list.filter((copy) => copy.timestamp >= cutoff);
+    if (fresh.length === 0) senderCopies.delete(key);
+    else if (fresh.length !== list.length) senderCopies.set(key, fresh);
+  }
+  while (senderCopies.size > 300) {
+    const oldest = senderCopies.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    senderCopies.delete(oldest);
+  }
+}
+
 function senderOf(msg: WAMessage): string {
   const raw = msg.key?.participant || msg.key?.remoteJid || '';
   return raw.split(':')[0];
@@ -279,6 +319,7 @@ function rememberPlainMedia(sessionId: string, msg: WAMessage): void {
 
   const key = `${sessionId}|${sender}`;
   const cutoff = Date.now() - SENDER_COPY_WINDOW_MS;
+  pruneSenderCopies();
   const list = (senderCopies.get(key) || []).filter((c) => c.timestamp >= cutoff);
   list.push({
     chatId,
@@ -425,6 +466,86 @@ async function downloadWithFallback(message: WAMessage, extra: any): Promise<Buf
   }
 }
 
+/**
+ * Remove disposable view-once files that expired or push the directory over
+ * its size budget. Returns the number of files removed.
+ */
+function pruneViewOnceDisk(includeAll = false): number {
+  if (!fs.existsSync(VIEW_ONCE_DIR)) return 0;
+
+  let names: string[];
+  try {
+    names = fs.readdirSync(VIEW_ONCE_DIR);
+  } catch {
+    return 0;
+  }
+
+  const now = Date.now();
+  const files: Array<{ path: string; size: number; mtimeMs: number }> = [];
+  let removed = 0;
+
+  for (const name of names) {
+    const full = path.join(VIEW_ONCE_DIR, name);
+    try {
+      const stat = fs.statSync(full);
+      if (!stat.isFile()) continue;
+      if (includeAll || now - stat.mtimeMs > MAX_VIEW_ONCE_FILE_AGE_MS) {
+        fs.unlinkSync(full);
+        removed++;
+        continue;
+      }
+      files.push({ path: full, size: stat.size, mtimeMs: stat.mtimeMs });
+    } catch {
+      // File may vanish between readdir and stat.
+    }
+  }
+
+  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let total = files.reduce((sum, file) => sum + file.size, 0);
+  for (const file of files) {
+    if (total <= MAX_VIEW_ONCE_DIR_BYTES) break;
+    try {
+      fs.unlinkSync(file.path);
+      removed++;
+      total -= file.size;
+    } catch {
+      // Best effort.
+    }
+  }
+  return removed;
+}
+
+/** Trim expired/in-memory view-once entries and clean the media directory. */
+export function maintainViewOnceStorage(options: { startup?: boolean } = {}): {
+  removedFiles: number;
+  bytes: number;
+  freeBytes: number;
+} {
+  for (const store of stores.values()) pruneStore(store);
+  pruneSenderCopies();
+  const removedFiles = pruneViewOnceDisk(options.startup ?? false);
+
+  let bytes = 0;
+  try {
+    for (const name of fs.readdirSync(VIEW_ONCE_DIR)) {
+      try {
+        const stat = fs.statSync(path.join(VIEW_ONCE_DIR, name));
+        if (stat.isFile()) bytes += stat.size;
+      } catch {
+        // Ignore vanished files.
+      }
+    }
+  } catch {
+    // Directory does not exist yet.
+  }
+
+  return {
+    removedFiles,
+    bytes,
+    freeBytes: freeDiskBytes(fs.existsSync(VIEW_ONCE_DIR) ? VIEW_ONCE_DIR : process.cwd()),
+  };
+}
+
 function writeToDisk(
   sessionId: string,
   messageId: string | undefined,
@@ -439,6 +560,16 @@ function writeToDisk(
     fs.mkdirSync(VIEW_ONCE_DIR, { recursive: true });
   }
 
+  // Make room before writing and stay above the volume's free-space reserve.
+  pruneViewOnceDisk();
+  const free = freeDiskBytes(VIEW_ONCE_DIR);
+  if (Number.isFinite(free) && free < buffer.length + FREE_RESERVE_BYTES) {
+    throw new Error(
+      `Not enough free space to save view-once media (${formatBytes(free)} free, ` +
+        `need ${formatBytes(buffer.length + FREE_RESERVE_BYTES)})`,
+    );
+  }
+
   const filepath = path.join(VIEW_ONCE_DIR, filename);
   fs.writeFileSync(filepath, buffer);
   return filepath;
@@ -451,20 +582,27 @@ async function resolveStoredBuffer(
 ): Promise<Buffer> {
   if (stored.buffer) return stored.buffer;
 
+  // Read from disk without pinning the buffer to the stored entry afterwards.
   if (stored.filepath && fs.existsSync(stored.filepath)) {
-    stored.buffer = fs.readFileSync(stored.filepath);
-    return stored.buffer;
+    return fs.readFileSync(stored.filepath);
   }
 
   const buffer = await viewOnceInternals.download(socket, stored.message);
-  stored.buffer = buffer;
-  if (!stored.filepath) {
-    stored.filepath = writeToDisk(
-      'cache',
-      stored.messageId,
-      buffer,
-      stored.mediaType,
+  try {
+    if (!stored.filepath) {
+      stored.filepath = writeToDisk(
+        'cache',
+        stored.messageId,
+        buffer,
+        stored.mediaType,
+      );
+    }
+  } catch (err) {
+    log.warn(
+      `[ViewOnce] Could not persist downloaded media to disk: ${(err as Error)?.message || err}`,
     );
+    // Only fall back to holding bytes in memory when the disk refuses them.
+    stored.buffer = buffer;
   }
   return buffer;
 }

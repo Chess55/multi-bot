@@ -1,8 +1,9 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync, readdirSync, renameSync, statSync } from 'fs';
 import { join, basename } from 'path';
 import moment from 'moment';
 import { log } from '../utils/logger.js';
 import { phoneNumberFrom } from '../utils/jid.js';
+import { FREE_RESERVE_BYTES, formatBytes, freeDiskBytes } from '../utils/disk.js';
 
 /**
  * Persistent record of recovered "delete for everyone" messages. One JSON file
@@ -34,6 +35,9 @@ const mediaDir = join(dataDir, 'media');
 /** Keep the newest N records across all sessions. */
 const MAX_RECORDS = 500;
 
+/** Saved anti-delete media must stay well inside the 500 MB Railway volume. */
+const MAX_MEDIA_BYTES = Math.max(5, Number(process.env.DELETED_MEDIA_MAX_MB) || 60) * 1024 * 1024;
+
 let cache: DeletedMessageRecord[] | null = null;
 
 function load(): DeletedMessageRecord[] {
@@ -49,10 +53,17 @@ function load(): DeletedMessageRecord[] {
 }
 
 function persist(): void {
+  const tmp = `${file}.tmp`;
   try {
     if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
-    writeFileSync(file, JSON.stringify(cache, null, 2));
+    writeFileSync(tmp, JSON.stringify(cache, null, 2));
+    renameSync(tmp, file);
   } catch (err) {
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp);
+    } catch {
+      // Best effort — keep the previous valid file.
+    }
     log.error('[AntiDelete] Could not save deleted-messages.json:', err as object);
   }
 }
@@ -74,6 +85,91 @@ function removeMedia(record: DeletedMessageRecord): void {
   }
 }
 
+function mediaSize(path?: string): number {
+  if (!path) return 0;
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Keep anti-delete media under budget. The oldest saved files are deleted
+ * first; their metadata record stays so the deletion report can still name
+ * who sent what and when.
+ */
+function enforceMediaBudget(records: DeletedMessageRecord[]): boolean {
+  let total = 0;
+  for (const record of records) total += mediaSize(record.mediaPath);
+
+  let changed = false;
+  for (let i = records.length - 1; i >= 0 && total > MAX_MEDIA_BYTES; i--) {
+    const record = records[i];
+    if (!record.mediaPath) continue;
+    total -= mediaSize(record.mediaPath);
+    removeMedia(record);
+    record.mediaPath = undefined;
+    changed = true;
+  }
+  return changed;
+}
+
+/** Delete files under data/media that no record references (orphans / stale temp files). */
+function sweepOrphans(records: DeletedMessageRecord[], includeParts: boolean): number {
+  if (!existsSync(mediaDir)) return 0;
+
+  const keep = new Set<string>();
+  for (const record of records) {
+    if (record.mediaPath && record.mediaPath.startsWith(mediaDir)) {
+      keep.add(basename(record.mediaPath));
+    }
+  }
+
+  let names: string[];
+  try {
+    names = readdirSync(mediaDir);
+  } catch {
+    return 0;
+  }
+
+  const now = Date.now();
+  let removed = 0;
+  for (const name of names) {
+    if (keep.has(name)) continue;
+    const full = join(mediaDir, name);
+    try {
+      const stat = statSync(full);
+      if (!stat.isFile()) continue;
+      if (!includeParts && name.endsWith('.tmp') && now - stat.mtimeMs < 15 * 60 * 1000) continue;
+      unlinkSync(full);
+      removed++;
+    } catch {
+      // File may already be gone.
+    }
+  }
+  return removed;
+}
+
+/** Trim saved anti-delete media and delete orphaned files. */
+export function maintainDeletedStorage(options: { startup?: boolean } = {}): {
+  removedFiles: number;
+  bytes: number;
+  freeBytes: number;
+} {
+  const all = load();
+  enforceMediaBudget(all);
+  const removedFiles = sweepOrphans(all, options.startup ?? false);
+  persist();
+  let bytes = 0;
+  for (const record of all) bytes += mediaSize(record.mediaPath);
+  return {
+    removedFiles,
+    bytes,
+    freeBytes: freeDiskBytes(existsSync(dataDir) ? dataDir : process.cwd()),
+  };
+}
+
 /** Store a recovered deletion and return the saved record. */
 export function saveDeletedMessage(record: DeletedMessageRecord): DeletedMessageRecord {
   const all = load();
@@ -84,6 +180,7 @@ export function saveDeletedMessage(record: DeletedMessageRecord): DeletedMessage
     if (dropped) removeMedia(dropped);
   }
 
+  enforceMediaBudget(all);
   persist();
   return record;
 }
@@ -104,10 +201,28 @@ export function saveDeletedMedia(
 ): string {
   if (!existsSync(mediaDir)) mkdirSync(mediaDir, { recursive: true });
 
+  const free = freeDiskBytes(mediaDir);
+  if (Number.isFinite(free) && free < buffer.length + FREE_RESERVE_BYTES) {
+    throw new Error(
+      `Not enough free space to save media (need ${formatBytes(buffer.length + FREE_RESERVE_BYTES)}, ${formatBytes(free)} free)`,
+    );
+  }
+
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const filename = `${safeName(sessionId)}_${safeName(messageId)}_${stamp}.${safeName(extension)}`;
   const filepath = join(mediaDir, filename);
-  writeFileSync(filepath, buffer);
+  const tmpPath = `${filepath}.tmp`;
+  try {
+    writeFileSync(tmpPath, buffer);
+    renameSync(tmpPath, filepath);
+  } catch (err) {
+    try {
+      if (existsSync(tmpPath)) unlinkSync(tmpPath);
+    } catch {
+      // Best effort cleanup.
+    }
+    throw err;
+  }
   return filepath;
 }
 
