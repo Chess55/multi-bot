@@ -605,20 +605,22 @@ export async function sendStatusReport(
   }
 
   // Stream the saved copy so a recovered video never has to sit in the heap.
+  // Baileys accepts a Readable only inside a `{ stream }` upload wrapper.
   const mediaPath = record.mediaPath;
+  const mediaStream = () => ({ stream: createReadStream(mediaPath) });
   const shortCaption = caption.length > 1000 ? `${caption.slice(0, 997)}…` : caption;
 
   switch (record.type) {
     case 'image':
       await socket.sendMessage(target, {
-        image: createReadStream(mediaPath),
+        image: mediaStream(),
         caption: shortCaption,
         mimetype: record.mimetype,
       });
       return;
     case 'video':
       await socket.sendMessage(target, {
-        video: createReadStream(mediaPath),
+        video: mediaStream(),
         caption: shortCaption,
         mimetype: record.mimetype,
       });
@@ -626,7 +628,7 @@ export async function sendStatusReport(
     case 'audio':
       // Audio bubbles cannot carry a caption, so the report follows.
       await socket.sendMessage(target, {
-        audio: createReadStream(mediaPath),
+        audio: mediaStream(),
         mimetype: record.mimetype,
         ptt: false,
       });
@@ -634,12 +636,12 @@ export async function sendStatusReport(
       return;
     case 'sticker':
       // Stickers cannot carry a caption, so the report follows separately.
-      await socket.sendMessage(target, { sticker: createReadStream(mediaPath) });
+      await socket.sendMessage(target, { sticker: mediaStream() });
       await socket.sendMessage(target, { text: caption });
       return;
     case 'document':
       await socket.sendMessage(target, {
-        document: createReadStream(mediaPath),
+        document: mediaStream(),
         fileName: record.fileName || `status.${extensionFor(record)}`,
         mimetype: record.mimetype,
         caption: shortCaption,

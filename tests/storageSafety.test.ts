@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { cacheMessage, getCachedMessage } from '../src/services/messageCache.js';
-import { maintainStatusStorage } from '../src/services/statusMedia.js';
+import {
+  maintainStatusStorage,
+  sendStatusReport,
+} from '../src/services/statusMedia.js';
 import { maintainDeletedStorage } from '../src/services/deletedMessages.js';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -71,6 +74,37 @@ test('startup status maintenance removes orphaned media files', () => {
   const result = maintainStatusStorage({ startup: true });
   assert.equal(existsSync(orphan), false, 'orphan file is removed');
   assert.ok(result.removedFiles >= 1);
+});
+
+test('recovered status media is sent as a stream wrapper, not a raw ReadStream', async () => {
+  const mediaDir = path.join(DATA_DIR, 'status-media');
+  mkdirSync(mediaDir, { recursive: true });
+  const media = path.join(mediaDir, `stream-${process.pid}-${Date.now()}.jpg`);
+  tempFiles.push(media);
+  writeFileSync(media, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+
+  const sent: Array<{ target: string; payload: any }> = [];
+  const socket = {
+    sendMessage: async (target: string, payload: any) => {
+      sent.push({ target, payload });
+    },
+  };
+
+  await sendStatusReport(socket as any, '233500000000@s.whatsapp.net', {
+    id: `stream-${Date.now()}`,
+    type: 'image',
+    mimetype: 'image/jpeg',
+    mediaPath: media,
+    postedAt: Math.floor(Date.now() / 1000),
+    savedAt: Date.now(),
+  });
+
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload.caption.includes('Deleted status recovered'), true);
+  assert.equal(typeof sent[0].payload.image?.stream?.pipe, 'function');
+  assert.equal(sent[0].payload.image.url, undefined);
+  assert.equal(sent[0].payload.image.stream.path, media);
+  sent[0].payload.image.stream.destroy();
 });
 
 test('startup anti-delete maintenance removes orphaned media files', () => {
