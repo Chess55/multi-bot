@@ -152,7 +152,7 @@ export class SessionManager {
           ignore: 'pid,hostname',
         })
       );
-  private groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false });
+  private groupCache = new NodeCache({ stdTTL: 5 * 60, maxKeys: 100, useClones: false });
   private qrStore: Map<string, string> = new Map();
   private pairingCodeStore: Map<string, string> = new Map();
   private pairingRequests: Map<string, PairingRequest> = new Map();
@@ -223,9 +223,26 @@ export class SessionManager {
       // recovery lives in viewOnce.ts, which falls back to the direct
       // peer-data request when the built-in helper fails.
       placeholderResendCache: new NodeCache({
-        stdTTL: 24 * 60 * 60,
+        // Bounded: failed-to-decrypt payloads used to sit here for 24h each.
+        stdTTL: Number(process.env.PLACEHOLDER_RESEND_TTL_SEC) || 30 * 60,
+        maxKeys: 500,
         useClones: false,
       }),
+      msgRetryCounterCache: new NodeCache({
+        stdTTL: 60 * 60,
+        maxKeys: 1000,
+        useClones: false,
+      }),
+      callOfferCache: new NodeCache({
+        stdTTL: 5 * 60,
+        maxKeys: 200,
+        useClones: false,
+      }),
+      userDevicesCache: new NodeCache({
+        stdTTL: 5 * 60,
+        maxKeys: 500,
+        useClones: false,
+      }) as any,
       generateHighQualityLinkPreview: true,
       cachedGroupMetadata: async (jid) => this.groupCache.get(jid),
       getMessage: async (key) => {

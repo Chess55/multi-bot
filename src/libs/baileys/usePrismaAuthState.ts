@@ -63,6 +63,13 @@ export async function removeAuthValue(
   }
 }
 
+/** Keep only recently used/written keys in memory per session. */
+const AUTH_KEY_CACHE_SIZE = Math.max(200, Number(process.env.AUTH_KEY_CACHE_SIZE) || 2500);
+const AUTH_KEY_CACHE_TTL_MS = Math.max(
+  30_000,
+  Number(process.env.AUTH_KEY_CACHE_TTL_MS) || 10 * 60 * 1000,
+);
+
 // ─── Full auth-state helper (mirip useMultiFileAuthState) ────────
 
 export async function usePrismaAuthState(
@@ -110,15 +117,35 @@ export async function usePrismaAuthState(
     });
   }
 
-  // ── load semua keys ke memory ─────────────────────────────────
-  const keys: Record<string, any> = {};
-  const allRows = await prisma.waAuthState.findMany({
-    where: { sessionId, type: { not: 'creds' } },
-  });
-  for (const row of allRows) {
-    if (!keys[row.type]) keys[row.type] = {};
-    keys[row.type][row.key] = JSON.parse(JSON.stringify(row.value), BufferJSON.reviver);
-  }
+  // ── keys are loaded lazily and kept in a small bounded cache ───
+  // A linked account builds up tens of thousands of pre-keys, sender-keys,
+  // sessions and LID mappings. Preloading all of them for every session kept
+  // ~70 MB of live JS objects (and much more heap churn) pinned on the 1 GB
+  // container. Baileys asks for keys by id, so read those rows on demand and
+  // only cache a small working set (recent writes/reads) in memory.
+  const keyCache = new Map<string, { value: any; expiresAt: number }>();
+  const cacheKeyOf = (type: string, id: string) => `${type}\u0000${id}`;
+
+  const trimKeyCache = (now: number) => {
+    for (const [key, entry] of keyCache) {
+      if (entry.expiresAt <= now) keyCache.delete(key);
+    }
+    while (keyCache.size > AUTH_KEY_CACHE_SIZE) {
+      const oldest = keyCache.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      keyCache.delete(oldest);
+    }
+  };
+
+  const rememberKey = (type: string, id: string, value: any) => {
+    const key = cacheKeyOf(type, id);
+    keyCache.delete(key);
+    const now = Date.now();
+    keyCache.set(key, { value, expiresAt: now + AUTH_KEY_CACHE_TTL_MS });
+    if (keyCache.size > AUTH_KEY_CACHE_SIZE) trimKeyCache(now);
+  };
+
+  const reviveValue = (value: any) => JSON.parse(JSON.stringify(value), BufferJSON.reviver);
 
   // Background queue for key writes (see keys.set below)
   let writeQueue: Promise<void> = Promise.resolve();
@@ -146,35 +173,68 @@ export async function usePrismaAuthState(
     state: {
       creds,
       keys: {
-        get: (type: string, ids: string[]) => {
-          if (!ids || ids.length === 0) {
-            return keys[type] || {};
-          }
+        get: async (type: string, ids: string[]) => {
           const result: any = {};
-          for (const id of ids) {
-            let value = keys[type]?.[id];
-            // Baileys expects app-state keys as proto objects, not plain JSON
-            if (type === 'app-state-sync-key' && value) {
-              value = proto.Message.AppStateSyncKeyData.fromObject(value);
+          try {
+            if (!ids || ids.length === 0) {
+              // Rare "give me the whole namespace" call: fetch just that type.
+              const rows = await prisma.waAuthState.findMany({
+                where: { sessionId, type },
+              });
+              for (const row of rows) {
+                const value = reviveValue(row.value);
+                rememberKey(type, row.key, value);
+                result[row.key] = value;
+              }
+            } else {
+              const now = Date.now();
+              const missing: string[] = [];
+              for (const id of ids) {
+                const hit = keyCache.get(cacheKeyOf(type, id));
+                if (hit && hit.expiresAt > now) {
+                  result[id] = hit.value;
+                } else {
+                  if (hit) keyCache.delete(cacheKeyOf(type, id));
+                  missing.push(id);
+                }
+              }
+              if (missing.length) {
+                const rows = await prisma.waAuthState.findMany({
+                  where: { sessionId, type, key: { in: missing } },
+                });
+                for (const row of rows) {
+                  const value = reviveValue(row.value);
+                  rememberKey(type, row.key, value);
+                  result[row.key] = value;
+                }
+              }
             }
-            result[id] = value;
+          } catch (err) {
+            log.error(`[usePrismaAuthState] key read failed for "${sessionId}" (${type}):`, err as object);
+          }
+          // Baileys expects app-state keys as proto objects, not plain JSON
+          if (type === 'app-state-sync-key') {
+            for (const id of Object.keys(result)) {
+              if (result[id]) {
+                result[id] = proto.Message.AppStateSyncKeyData.fromObject(result[id]);
+              }
+            }
           }
           return result;
         },
         set: async (data: any) => {
-          // 1) Update memory first, so Baileys sees new keys immediately
-          //    (it encrypts/decrypts right after calling set()).
+          // 1) Update the small in-memory cache first, so Baileys sees new
+          //    keys immediately (it encrypts/decrypts right after set()).
           const writes: Array<() => Promise<void>> = [];
           for (const type in data) {
             const items = data[type];
             for (const id in items) {
               const value = items[id];
               if (value == null) {
-                if (keys[type]) delete keys[type][id];
+                keyCache.delete(cacheKeyOf(type, id));
                 writes.push(() => removeAuthValue(sessionId, type, id));
               } else {
-                if (!keys[type]) keys[type] = {};
-                keys[type][id] = value;
+                rememberKey(type, id, value);
                 const serialized = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
                 writes.push(async () => {
                   await prisma.waAuthState.upsert({
@@ -208,6 +268,7 @@ export async function usePrismaAuthState(
     saveCreds,
     dispose: () => {
       disposed = true;
+      keyCache.clear();
     },
   };
 }

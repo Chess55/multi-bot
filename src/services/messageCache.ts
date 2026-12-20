@@ -35,7 +35,7 @@ const TTL_MS = 24 * 60 * 60 * 1000;
  * stripped to the fields needed for a later media download/report because 11
  * linked sessions share one 512 MB Node heap.
  */
-const MAX_PER_SESSION = 800;
+const MAX_PER_SESSION = Math.max(100, Number(process.env.MESSAGE_CACHE_MAX_PER_SESSION) || 500);
 
 /** Remove bulky fields (thumbnails, context blobs) that are never needed after caching. */
 function slimContent(content: any, depth = 0): any {
