@@ -78,6 +78,10 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/config.json ./config.json
 
 ENV NODE_ENV=production
+# The Railway container has a 1 GB memory limit. Node otherwise sizes the
+# old-space heap from the 1 GB cgroup (~525 MB); capping it lower makes V8 GC
+# earlier and leaves headroom for native buffers/Prisma/Baileys caches.
+ENV NODE_OPTIONS="--max-old-space-size=450 --max-semi-space-size=16"
 
 # Session filters come from the platform environment (see README). Do not bake
 # them in: a hardcoded INCLUDE_SESSIONS would hide every session except that name.

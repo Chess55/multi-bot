@@ -8,6 +8,8 @@ import { createSession, getAllSessions } from './session/sessionHelper.js';
 import { setSessionPlatform } from './services/linkPlatform.js';
 import prisma from './database/prisma.js';
 import { log } from './utils/logger.js';
+import { memorySnapshot } from './utils/memoryGuard.js';
+import { sampleLiveAllocations } from './utils/heapProbe.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -130,6 +132,7 @@ app.get('/api/stats', async (_req, res) => {
       totalUsers: 0,
       totalMessages: 0,
       uptime: Math.floor(process.uptime()),
+      memory: memorySnapshot(),
     });
   } catch {
     res.status(500).json({ error: 'Failed to get stats' });
@@ -202,6 +205,18 @@ app.get('/api/link/:sessionId', rateLimit('poll', 120, 60 * 1000), async (req, r
 
 app.post('/api/admin/login', rateLimit('admin', 10, 15 * 60 * 1000), requireAdmin, (_req, res) => {
   res.json({ ok: true });
+});
+
+/** Admin: memory diagnostics; ?sampleMs=8000 adds a live-allocation profile. */
+app.get('/api/admin/mem', requireAdmin, async (req, res) => {
+  try {
+    const sampleMs = Math.min(30_000, Math.max(1000, Number(req.query.sampleMs) || 0));
+    const payload: any = { memory: memorySnapshot(), uptime: Math.floor(process.uptime()) };
+    if (sampleMs > 0) payload.heapSample = await sampleLiveAllocations(sampleMs);
+    res.json(payload);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'memory probe failed' });
+  }
 });
 
 app.get('/api/sessions', requireAdmin, async (_req, res) => {

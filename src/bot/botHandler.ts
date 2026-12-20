@@ -116,14 +116,14 @@ export class BotHandler {
   private pluginManager: PluginManager;
   private groupCache: NodeCache;
   /** Guards against reporting the same revoke twice (upsert + messages.update). */
-  private revokeSeen = new NodeCache({ stdTTL: 600, useClones: false });
+  private revokeSeen = new NodeCache({ stdTTL: 600, maxKeys: 1000, useClones: false });
 
   constructor(socket: WASocket, sessionId: string) {
     log.info(`🤖 [BotHandler] Creating handler for session: ${sessionId}`);
     this.socket = socket;
     this.sessionId = sessionId;
     this.pluginManager = new PluginManager();
-    this.groupCache = new NodeCache({ stdTTL: 3600, checkperiod: 600 });
+    this.groupCache = new NodeCache({ stdTTL: 3600, maxKeys: 300, checkperiod: 600, useClones: false });
     this.setupEventHandlers();
     log.info(`✅ [BotHandler] Event handlers attached for session: ${this.sessionId}`);
   }
