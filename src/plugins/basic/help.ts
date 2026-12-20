@@ -1,5 +1,6 @@
 import type { CommandModule, CommandConfig } from '../../types/index.js';
-import { getPrefixes, isOwner } from '../../config/botConfig.js';
+import { getPrefixes } from '../../config/botConfig.js';
+import { isOwnerAddress } from '../../utils/owner.js';
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import sharp from 'sharp';
@@ -177,7 +178,14 @@ const helpCommand: CommandModule = {
     const matchedPrefix = context.simplified?.matchedPrefix || prefixes[0] || '.';
 
     const senderJid = context.simplified?.user_id || context.fromJid || '';
-    const isOwnerUser = isOwner(senderJid);
+    // The owner may write from his phone to any linked bot number; there his
+    // sender id is a privacy id (LID), resolved here before deciding whether
+    // he gets the owner menu and owner-only commands.
+    const isOwnerUser = await isOwnerAddress(
+      context.socket,
+      [context.simplified?.user_id, context.simplified?.phoneJid, context.fromJid],
+      { fromMe: context.fromMe, selfJid: context.socket?.user?.id },
+    );
 
     const selfAliases = ['help', 'h', 'menu'];
 

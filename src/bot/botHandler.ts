@@ -18,6 +18,7 @@ import { resolveChatJid } from '../utils/chatTarget.js';
 import { detectMessageType } from '../utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../utils/jid.js';
 import { isJennyAddress } from '../utils/jenny.js';
+import { isOwnerAddress } from '../utils/owner.js';
 import { groupParticipants, hostInChat, jennySessionConnected, linkedAccounts } from '../session/chatAuthority.js';
 import { addressesKay } from '../utils/kayTrigger.js';
 import { initReminders } from '../utils/reminders.js';
@@ -182,15 +183,11 @@ export class BotHandler {
 
   /** Phone-number form of the sender is the owner, after LID resolution. */
   private async isOwnerJid(simplified: ReturnType<typeof this.simplified>): Promise<boolean> {
-    for (const jid of [simplified.phoneJid, simplified.user_id, simplified.from]) {
-      if (!jid) continue;
-      if (isOwner(jid)) return true;
-      if (isLidJid(jid)) {
-        const pn = await this.asPhoneJid(jid);
-        if (pn && pn !== jid && isOwner(pn)) return true;
-      }
-    }
-    return false;
+    return isOwnerAddress(this.socket, [
+      simplified.phoneJid,
+      simplified.user_id,
+      simplified.from,
+    ]);
   }
 
   /**
@@ -845,34 +842,40 @@ export class BotHandler {
           simplified.from,
         ]);
 
-        // Self-only mode: ignore everyone else completely
-        if (isSelfOnly() && !jennySender) return;
+        // The owner (Maxmillian) may text any of the linked bot numbers from
+        // his own phone. In those chats his DM arrives as an incoming message
+        // from his privacy id (LID), not as fromMe, so it is resolved too.
+        const ownerSender = await this.senderIsOwner(simplified);
 
-        // Other people: commands only, in DMs only (unless publicInGroups)
+        // Self-only mode: ignore everyone except Jenny and the owner.
+        if (isSelfOnly() && !jennySender && !ownerSender) return;
+
+        // Other people: commands only, in DMs only (unless publicInGroups).
+        // Groups stay Jenny-only for incoming non-public traffic.
         if (simplified.isGroup && !isPublicInGroups() && !jennySender) return;
 
         if (!simplified.isCmd || !simplified.command) {
-          // Plain chat messages only reach the bot from the bot's own account
-          // or from Jenny (who talks to Kay).
-          if (!jennySender) return;
+          // Plain chat messages only reach the bot from the bot's own account,
+          // from Jenny, or from the owner (who talks to Kay).
+          if (!jennySender && !ownerSender) return;
         } else {
           const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
 
           if (resolved && HOST_ONLY_COMMANDS.includes(resolved)) {
-            log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (host-only)`);
+            log.info(`dY"' [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (host-only)`);
             if (simplified.from) {
               await this.socket.sendMessage(simplified.from, {
-                text: `🔒 *.${simplified.command}* is only available to the bot owner.`,
+                text: `dY"' *.${simplified.command}* is only available to the bot owner.`,
               });
             }
             return;
           }
 
-          if (resolved && !jennySender && !getPublicCommands().includes(resolved)) {
-            log.info(`🔒 [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
+          if (resolved && !jennySender && !ownerSender && !getPublicCommands().includes(resolved)) {
+            log.info(`dY"' [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
             if (simplified.from) {
               await this.socket.sendMessage(simplified.from, {
-                text: `🔒 *.${simplified.command}* is only available to the bot owner.\n\nSend *.menu* to see what you can use.`,
+                text: `dY"' *.${simplified.command}* is only available to the bot owner.\n\nSend *.menu* to see what you can use.`,
               });
             }
             return;
