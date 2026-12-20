@@ -18,6 +18,7 @@ WORKDIR /app
 # `prisma generate`.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
+COPY vendor ./vendor
 COPY prisma ./prisma
 
 RUN pnpm install --frozen-lockfile
