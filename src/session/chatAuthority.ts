@@ -56,6 +56,25 @@ export async function linkedAccounts(): Promise<LinkedAccount[]> {
 }
 
 /**
+ * Every linked session whose own account takes part in this chat: for a DM
+ * the peer (or own "Message yourself" chat) matches a session's phone JID or
+ * LID; for a group the session's account is in the participant roster.
+ */
+export function sessionsInChat(
+  chatJid: string,
+  isGroup: boolean,
+  sessions: LinkedAccount[],
+  participants: string[] = [],
+): LinkedAccount[] {
+  if (!isGroup) {
+    const chat = normalize(chatJid);
+    return sessions.filter((session) => accountIds(session).includes(chat));
+  }
+  const roster = new Set(participants.map(normalize));
+  return sessions.filter((session) => accountIds(session).some((id) => roster.has(id)));
+}
+
+/**
  * True when the host session is connected **and** takes part in this chat —
  * either as the peer of a DM or as a member of the group.
  */

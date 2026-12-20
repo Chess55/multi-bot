@@ -1,6 +1,7 @@
 import type { CommandModule, CommandConfig } from '../../types/index.js';
 import { getPrefixes } from '../../config/botConfig.js';
 import { isOwnerAddress } from '../../utils/owner.js';
+import { isLinkedAccountAddress } from '../../utils/accounts.js';
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import sharp from 'sharp';
@@ -181,11 +182,17 @@ const helpCommand: CommandModule = {
     // The owner may write from his phone to any linked bot number; there his
     // sender id is a privacy id (LID), resolved here before deciding whether
     // he gets the owner menu and owner-only commands.
-    const isOwnerUser = await isOwnerAddress(
-      context.socket,
-      [context.simplified?.user_id, context.simplified?.phoneJid, context.fromJid],
-      { fromMe: context.fromMe, selfJid: context.socket?.user?.id },
-    );
+    const isOwnerUser =
+      (await isOwnerAddress(
+        context.socket,
+        [context.simplified?.user_id, context.simplified?.phoneJid, context.fromJid],
+        { fromMe: context.fromMe, selfJid: context.socket?.user?.id },
+      )) ||
+      (await isLinkedAccountAddress(
+        context.socket,
+        [context.simplified?.user_id, context.simplified?.phoneJid, context.fromJid],
+        { fromMe: context.fromMe, selfJid: context.socket?.user?.id },
+      ));
 
     const selfAliases = ['help', 'h', 'menu'];
 

@@ -93,7 +93,7 @@ const AICommand: CommandModule = {
     }
 
     if (args[0]?.toLowerCase() === "model" && args[1]) {
-      if (!isOwner(userId)) {
+      if (!isOwner(userId) && !fromOwner) {
         await context.socket.sendMessage(context.fromJid, {
           text: "❌ Only the owner can change the AI model.",
         });

@@ -7,6 +7,7 @@ import { log } from '../utils/logger.js';
 import type { PluginModule, CommandContext, CommandConfig, CategoryPlugin, CommandModule } from '../types/index.js';
 import { isOwner, isOwnerAccount, HOST_ONLY_COMMANDS } from '../config/botConfig.js';
 import { isOwnerAddress } from '../utils/owner.js';
+import { isLinkedAccountAddress } from '../utils/accounts.js';
 import { rateLimiter } from '../utils/rateLimiter.js';
 import { userService } from '../services/userService.js';
 
@@ -280,6 +281,16 @@ export class PluginManager {
           [participantJid, context.simplified?.phoneJid, context.fromJid],
           { fromMe: context.fromMe, selfJid: context.socket.user?.id },
         ));
+      // Owners of connected sessions get the same command access on any
+      // linked session as they do on their own account (`fromMe`). Host-only
+      // commands are still refused below on non-host sessions.
+      const linkedAccountOwner =
+        context.fromMe ||
+        (await isLinkedAccountAddress(
+          context.socket,
+          [participantJid, context.simplified?.phoneJid, context.fromJid],
+          { fromMe: context.fromMe, selfJid: context.socket.user?.id },
+        ));
 
       // ── Host-only commands: never on accounts linked through the web ────
       // (second safety net; botHandler already blocks these)
@@ -293,7 +304,7 @@ export class PluginManager {
 
       // ── Check permissions ──────────────────────────────────────────────
       if (commandData.config.ownerOnly) {
-        const isAuthorizedOwner = context.fromMe || ownerSender;
+        const isAuthorizedOwner = context.fromMe || ownerSender || linkedAccountOwner;
         if (!isAuthorizedOwner) {
           log.info(`🚫 [PluginManager] Permission denied: owner only for "${resolvedCommand}"`);
           await context.socket.sendMessage(context.fromJid, {
@@ -332,7 +343,7 @@ export class PluginManager {
       }
 
       if (commandData.config.premiumOnly) {
-        const isAuthorizedOwner = context.fromMe || ownerSender;
+        const isAuthorizedOwner = context.fromMe || ownerSender || linkedAccountOwner;
         if (!isAuthorizedOwner) {
           const user = await userService.getUser(participantJid);
           const userTier = user?.tier ?? 'free';

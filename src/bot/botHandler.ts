@@ -19,7 +19,8 @@ import { detectMessageType } from '../utils/messageType.js';
 import { isLidJid, phoneNumberFrom, senderJidFromKey } from '../utils/jid.js';
 import { isJennyAddress } from '../utils/jenny.js';
 import { isOwnerAddress } from '../utils/owner.js';
-import { groupParticipants, hostInChat, jennySessionConnected, linkedAccounts } from '../session/chatAuthority.js';
+import { findLinkedAccountByJids, isLinkedAccountAddress } from '../utils/accounts.js';
+import { groupParticipants, hostInChat, jennySessionConnected, linkedAccounts, sessionsInChat } from '../session/chatAuthority.js';
 import { addressesKay } from '../utils/kayTrigger.js';
 import { initReminders } from '../utils/reminders.js';
 import { transcribeAudio, audioFormatFromMime } from '../services/speechToText.js';
@@ -206,34 +207,51 @@ export class BotHandler {
     const chat = simplified.from;
     if (!chat) return false;
     const isGroup = !!simplified.isGroup;
+    const sessions = await linkedAccounts();
+    if (!sessions.length) return false;
+    const participants = isGroup ? await groupParticipants(this.socket, chat) : [];
 
     if (simplified.fromMe) {
       // Jenny typed it herself: the host session (the bot's own account)
       // answers whenever it is part of this chat, so the reply comes from
       // the bot instead of her own account echoing it back at her.
-      if (!isJenny(this.socket.user?.id)) return false;
-      const sessions = await linkedAccounts();
-      if (!sessions.length) return false;
-      return hostInChat(chat, isGroup, sessions, isGroup ? await groupParticipants(this.socket, chat) : []);
+      if (simplified.senderIsJenny) {
+        return hostInChat(chat, isGroup, sessions, participants);
+      }
+      // Any other connected account owner who DMs another linked bot number:
+      // the recipient bot answers, so the sender's own session steps aside.
+      // In groups the sender's own session answers their commands.
+      if (!isGroup) {
+        const peer = await findLinkedAccountByJids(this.socket, [chat]);
+        return !!peer && peer.sessionId !== this.sessionId;
+      }
+      return false;
     }
 
-    // Incoming: only Jenny's messages are ever admitted on more than one
-    // session, so everyone except the host leaves them to the session that
-    // owns the chat — her own, when the bot isn't there.
-    const fromJenny = await isJennyAddress(this.socket, [
-      simplified.phoneJid,
-      simplified.user_id,
-      simplified.from,
-    ]);
-    if (!fromJenny) return false;
+    // Incoming: Jenny keeps her original rule (host answers when present,
+    // otherwise her own session does).
+    if (simplified.senderIsJenny) {
+      if (isOwnerAccount(this.socket.user?.id)) return false;
+      return hostInChat(chat, isGroup, sessions, participants) || jennySessionConnected(sessions);
+    }
 
-    const sessions = await linkedAccounts();
-    if (!sessions.length) return false;
-    if (isOwnerAccount(this.socket.user?.id)) return false;
-    return (
-      hostInChat(chat, isGroup, sessions, isGroup ? await groupParticipants(this.socket, chat) : []) ||
-      jennySessionConnected(sessions)
-    );
+    // A connected account owner's command in a group is answered by their
+    // own session; the other linked sessions leave it alone.
+    if (isGroup && simplified.senderIsLinkedAccount) {
+      const senderAccount = await findLinkedAccountByJids(this.socket, [
+        simplified.phoneJid,
+        simplified.user_id,
+        simplified.from,
+      ]);
+      if (senderAccount && senderAccount.sessionId !== this.sessionId) {
+        return sessionsInChat(chat, true, sessions, participants).some(
+          (session) => session.sessionId === senderAccount.sessionId,
+        );
+      }
+    }
+
+    // In a DM the bot that received the message answers; no yield.
+    return false;
   }
 
   /**
@@ -480,6 +498,10 @@ export class BotHandler {
       time,
       date,
       prefix: matchedPrefix || '',
+      // Sender roles, resolved once per message in handleMessage.
+      senderIsOwner: false,
+      senderIsJenny: false,
+      senderIsLinkedAccount: false,
     };
   }
 
@@ -776,6 +798,13 @@ export class BotHandler {
 
       // ── Step 5: Simplify message ─────────────────────────────────────────
       const simplified = this.simplified(message);
+      simplified.senderIsOwner = await this.senderIsOwner(simplified);
+      simplified.senderIsJenny = await this.senderIsJenny(simplified);
+      simplified.senderIsLinkedAccount = await isLinkedAccountAddress(
+        this.socket,
+        [simplified.phoneJid, simplified.user_id, simplified.from],
+        { fromMe: simplified.fromMe, selfJid: this.socket.user?.id },
+      );
       log.info(`📝 [${this.sessionId}] type=${simplified.type} text=${JSON.stringify(simplified.body ?? null)} isCmd=${simplified.isCmd} command=${simplified.command ?? 'none'}`);
       if (simplified.type === 'protocolMessage') {
         const pm: any = (message.message as any)?.protocolMessage;
@@ -833,31 +862,28 @@ export class BotHandler {
       }
 
       if (!simplified.fromMe) {
-        // Jenny (the only person who may switch Kay on) always gets through,
-        // even while the bot is running in self-only mode. Her DMs arrive as
-        // a privacy id, so the id is resolved before it is compared.
-        const jennySender = await isJennyAddress(this.socket, [
-          simplified.user_id,
-          simplified.phoneJid,
-          simplified.from,
-        ]);
+        // Sender roles were resolved (with LID translation) before yielding:
+        // - Jenny: always gets through while self-only mode is on.
+        // - The bot owner (Maxmillian) may text any of the linked bot numbers.
+        // - The owner of any connected session may use the bot from their
+        //   connected account on all linked sessions.
+        const jennySender = simplified.senderIsJenny;
+        const ownerSender = simplified.senderIsOwner;
+        const linkedAccountSender = simplified.senderIsLinkedAccount;
 
-        // The owner (Maxmillian) may text any of the linked bot numbers from
-        // his own phone. In those chats his DM arrives as an incoming message
-        // from his privacy id (LID), not as fromMe, so it is resolved too.
-        const ownerSender = await this.senderIsOwner(simplified);
-
-        // Self-only mode: ignore everyone except Jenny and the owner.
-        if (isSelfOnly() && !jennySender && !ownerSender) return;
+        // Self-only mode: ignore everyone except Jenny, the owner and the
+        // owners of connected sessions.
+        if (isSelfOnly() && !jennySender && !ownerSender && !linkedAccountSender) return;
 
         // Other people: commands only, in DMs only (unless publicInGroups).
-        // Groups stay Jenny-only for incoming non-public traffic.
+        // Groups stay Jenny-only for incoming non-public traffic; a connected
+        // account owner's group commands are handled by their own session.
         if (simplified.isGroup && !isPublicInGroups() && !jennySender) return;
 
         if (!simplified.isCmd || !simplified.command) {
           // Plain chat messages only reach the bot from the bot's own account,
-          // from Jenny, or from the owner (who talks to Kay).
-          if (!jennySender && !ownerSender) return;
+          // from Jenny, the owner, or the owner of a connected session.
+          if (!jennySender && !ownerSender && !linkedAccountSender) return;
         } else {
           const resolved = this.pluginManager.getCommand(simplified.command)?.config.name?.toLowerCase();
 
@@ -871,7 +897,7 @@ export class BotHandler {
             return;
           }
 
-          if (resolved && !jennySender && !ownerSender && !getPublicCommands().includes(resolved)) {
+          if (resolved && !jennySender && !ownerSender && !linkedAccountSender && !getPublicCommands().includes(resolved)) {
             log.info(`dY"' [${this.sessionId}] "${resolved}" blocked for ${simplified.user_id} (not a public command)`);
             if (simplified.from) {
               await this.socket.sendMessage(simplified.from, {
@@ -1169,6 +1195,13 @@ export class BotHandler {
   private async processMessage(message: WAMessage, simplified: ReturnType<typeof this.simplified>): Promise<void> {
     try {
       const { command, args, botNumber, from, isCmd, body, isGroup, user_id, mentions, message: rawMessage, quotedInfo } = simplified;
+      // Owners of connected sessions bypass premium limits just like messages
+      // typed on their own linked account (`fromMe`).
+      const privilegedSender =
+        simplified.fromMe ||
+        simplified.senderIsOwner ||
+        simplified.senderIsLinkedAccount ||
+        isOwner(user_id || '');
 
       // ── User auto-registration (fire & forget, non-blocking) ──────────
       if (user_id) {
@@ -1207,7 +1240,7 @@ export class BotHandler {
       }
 
       // Check maintenance mode (only for commands, owners can bypass)
-      if (isMaintenance() && isCmd && !(simplified.fromMe || isOwner(user_id || ''))) {
+      if (isMaintenance() && isCmd && !privilegedSender) {
         if (from) {
           await this.socket.sendMessage(from, { text: getMaintenanceMessage() });
         }
@@ -1242,7 +1275,7 @@ export class BotHandler {
           // Kay only ever answers Jenny herself, never anyone else in the group.
           if ((isBotMentioned || isReplyToBot || isCalled || tagAll) && isAIGroupEnabled(from) && await this.senderIsJenny(simplified)) {
             // ── Daily limit: group AI ─────────────────────────────────
-            if (user_id && !(simplified.fromMe || isOwner(user_id)) && premiumService.isGroupAiLimitEnabled()) {
+            if (user_id && !privilegedSender && premiumService.isGroupAiLimitEnabled()) {
               const groupAiCheck = await premiumService.checkGroupAiLimit(user_id);
               if (!groupAiCheck.allowed) {
                 const tierMsg = groupAiCheck.tier !== 'free'
@@ -1304,7 +1337,7 @@ export class BotHandler {
               return;
             }
             // ── Daily limit: private AI ──────────────────────────────
-            if (user_id && !(simplified.fromMe || isOwner(user_id)) && premiumService.isPrivateAiLimitEnabled()) {
+            if (user_id && !privilegedSender && premiumService.isPrivateAiLimitEnabled()) {
               const privateAiCheck = await premiumService.checkPrivateAiLimit(user_id);
               if (!privateAiCheck.allowed) {
                 const tierMsg = privateAiCheck.tier !== 'free'
@@ -1403,7 +1436,7 @@ export class BotHandler {
         }
 
         // Premium daily limit check (only for commands that opt-in with limitEnabled: true)
-        if (cmdConfig?.limitEnabled === true && !(simplified.fromMe || isOwner(effectiveUserId)) && premiumService.isCommandLimitEnabled()) {
+        if (cmdConfig?.limitEnabled === true && !privilegedSender && premiumService.isCommandLimitEnabled()) {
           const limitCheck = await premiumService.checkCommandLimit(effectiveUserId);
           if (!limitCheck.allowed) {
             log.info(`[${this.sessionId}] 🚫 Premium command limit reached for "${command}" by ${effectiveUserId.split('@')[0]} (tier: ${limitCheck.tier})`);
