@@ -4,6 +4,7 @@ import type { ToolContext } from "../../types/tools.js";
 import { join } from "path";
 import aiService, { AIService } from "../../services/aiService.js";
 import { isOwner, isOwnerAccount, isJenny } from "../../config/botConfig.js";
+import { isOwnerAddress } from "../../utils/owner.js";
 import { isJennyAddress } from "../../utils/jenny.js";
 import { buildMenuCaption, sendImageWithCaption } from "../basic/help.js";
 import { getSystemPrompt } from "../../services/systemPrompt.js";
@@ -38,12 +39,13 @@ const AICommand: CommandModule = {
 
     // The bot owner may switch Kay on too, next to Jenny. On the host session
     // the owner is the sender (fromMe), so the logged-in account decides;
-    // elsewhere the phone-number JID does.
-    const fromOwner =
-      isOwnerAccount(context.socket?.user?.id) ||
-      [context.simplified?.user_id, context.simplified?.phoneJid, context.fromJid].some(
-        (jid) => !!jid && isOwner(jid),
-      );
+    // elsewhere his message may arrive as an incoming DM from his privacy id
+    // (LID), so the id is resolved before it is compared.
+    const fromOwner = await isOwnerAddress(
+      context.socket,
+      [context.simplified?.user_id, context.simplified?.phoneJid, context.fromJid],
+      { fromMe: context.fromMe, selfJid: context.socket?.user?.id },
+    );
 
     if (args[0]?.toLowerCase() === "on") {
       // Kay is Jenny's — her number and the owner may switch him on.
